@@ -14,13 +14,20 @@ enum {
     FCP_MSP_BATTERY_STATE = 130,    // cells, voltage, current, mAh drawn
 };
 
-// One request every 20 ms (50 a second), spread evenly: no request waits for a burst
-// of the others. Each is asked for as often as its row in fcpoll.c says.
-#define FCPOLL_SLOTS_PER_SEC 50
+// Requests go one per slot, spread evenly: no request waits for a burst of the others.
+// Each is asked for as often as its row in fcpoll.c says, and a second has as many
+// slots as the rows ask for: 50 with the camera's IMU (one every 20 ms); with the
+// flight controller's, its rate plus 30 (80 at 50 a second, one every 12.5 ms).
+#define FCPOLL_SLOTS_PER_SEC 50     // the camera IMU table's
+#define FCPOLL_FC_IMU_HZ     50     // the flight controller's IMU, by default (--fc-imu-hz)
 
-typedef struct { int credit[16]; int fc_imu; } fcpoll_t;
+typedef struct { uint8_t cmd, per_sec; } fcpoll_row_t;
+typedef struct { int credit[16]; fcpoll_row_t rows[16]; int n, slots; } fcpoll_t;
 
-// fc_imu: the IMU data comes from the flight controller (a unit with no IMU on its
-// camera, the Lite+ and the P1): its IMU is asked for, 20 times a second.
-void    fcpoll_init(fcpoll_t *p, int fc_imu);
-uint8_t fcpoll_next(fcpoll_t *p);   // the MSP command for this slot
+// fc_imu_hz: the IMU data comes from the flight controller (a unit with no IMU on its
+// camera, the Lite+ and the P1): its IMU is asked for this many times a second (1-100).
+// 0: the camera has one, and the flight controller's is not asked for.
+void    fcpoll_init(fcpoll_t *p, int fc_imu_hz);
+uint8_t fcpoll_next(fcpoll_t *p);           // the MSP command for this slot
+int     fcpoll_slots(const fcpoll_t *p);    // slots a second
+int     fcpoll_slot_us(const fcpoll_t *p);  // the time between two

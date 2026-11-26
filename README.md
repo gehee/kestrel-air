@@ -99,6 +99,7 @@ The picture size, frame rate and camera angle come from the unit's own
 | `--max-exposure-us US` | cap the sensor exposure (a goggle's VIDEO > Max Exposure changes it while it runs) | `0` (the tuning's own) |
 | `--imu` | IMU data for the ground: the camera's IMU, its samples in the video as SEI (the Lite, below), else the flight controller's, polled over MSP (the Lite+, the P1) | off |
 | `--imu-dev PATH` | `--imu` on another spidev node | `/dev/spidev0.0` |
+| `--fc-imu-hz N` | with the flight controller's IMU, how many times a second it is asked for (1-100); each answer is about 25 bytes on its UART, and the log says every 10 s how many came and the load the flight controller reports | 50 |
 | `--bb-verbose` | per-stage timing and radio events in the log | off |
 | `--tx-mode ar8030` | accepted for older start scripts; it is the only mode | |
 | `--help` | the options | |

@@ -1,7 +1,7 @@
 // The flight controller link, as the stock air app runs it:
 // Betaflight MSP at 115200 on /dev/ttyAMA1.
 //
-// - It polls the FC every 20 ms. Stock asks MSP_STATUS fifty times, then FC_VERSION,
+// - It polls the FC every 20 ms (with the FC's IMU asked for, more often: see fcpoll.h). Stock asks MSP_STATUS fifty times, then FC_VERSION,
 //   FC_VARIANT and ANALOG, and nothing else. Ours asks for what the HUD shows -
 //   attitude, battery, altitude, GPS, the flight modes - see fcpoll.c.
 // - Every complete *response* goes to the ground as SG message 0x02 while
@@ -124,10 +124,18 @@ static void displayport(const uint8_t *pl, int n) {
 
 // ---- responses ------------------------------------------------------------
 
+// Counted on the reader thread, logged by the poll thread every 10 s: how many IMU
+// answers came, and the flight controller's own CPU load (MSP_STATUS bytes 11-12) - what
+// polling it costs the flight controller.
+static volatile unsigned imu_answers;
+static volatile int fc_load = -1;
+
 static void on_response(int cmd, const uint8_t *pl, int n, const uint8_t *raw, uint32_t raw_len) {
+    if (cmd == 102) imu_answers++;
     if ((cmd == 101 || cmd == 150) && n >= 10) {     // armed: flight mode flags bit 0
         uint32_t modes;
         memcpy(&modes, pl + 6, 4);
+        if (n >= 13) fc_load = pl[11] | pl[12] << 8;
         int armed = modes & 1;
         if (armed && !flying) { flying = 1; puts("fc: flying"); }
         else if (!armed && flying) { flying = 0; puts("fc: not flying"); }
@@ -227,19 +235,38 @@ static void *rx_thread(void *arg) {
 }
 
 int fc_imu;
+int fc_imu_hz = FCPOLL_FC_IMU_HZ;
 
 static void *poll_thread(void *arg) {
     (void)arg;
     fcpoll_t poll;
-    fcpoll_init(&poll, fc_imu);
-    if (fc_imu) puts("fc: polling the flight controller's IMU (MSP_RAW_IMU, 20 a second)");
+    fcpoll_init(&poll, fc_imu ? fc_imu_hz : 0);
+    const long slot_ns = 1000L * fcpoll_slot_us(&poll);
+    if (fc_imu)
+        printf("fc: polling the flight controller's IMU (MSP_RAW_IMU, %d a second; %d requests a second)\n",
+               fc_imu_hz, fcpoll_slots(&poll));
+    struct timespec next, log_at;
+    clock_gettime(CLOCK_MONOTONIC, &next);
+    log_at = next;
+    log_at.tv_sec += 10;
+    unsigned answers0 = imu_answers;
     for (;;) {
         uint8_t cmd = fcpoll_next(&poll);
         uint8_t req[6] = { '$', 'M', '<', 0, cmd, cmd };
         pthread_mutex_lock(&uart_mtx);
         if (write(fd, req, 6) < 0) { /* the FC is not there: keep polling */ }
         pthread_mutex_unlock(&uart_mtx);
-        usleep(20000);
+        // On a clock, not a sleep after each: the slots stay even whatever a write costs.
+        next.tv_nsec += slot_ns;
+        while (next.tv_nsec >= 1000000000L) { next.tv_nsec -= 1000000000L; next.tv_sec++; }
+        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
+        if (fc_imu && next.tv_sec >= log_at.tv_sec) {
+            const unsigned a = imu_answers;
+            printf("fc: MSP_RAW_IMU answered %.1f a second, flight controller load %d%%\n",
+                   (a - answers0) / 10.0, fc_load);
+            answers0 = a;
+            log_at.tv_sec += 10;
+        }
     }
     return NULL;
 }
