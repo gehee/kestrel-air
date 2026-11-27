@@ -11,6 +11,7 @@
 // drivers (libsns_*.so) are installed next to kestrel-air.
 
 #include "kestrel_air.h"
+#include "camera/camlock.h"
 #include "camera/pipeline.h"
 
 #include <dlfcn.h>
@@ -411,6 +412,42 @@ int camera_sensor_probe(void) {
     return sensor_detect();
 }
 
+// Ours: the attributes set at start, set again with another frame rate by
+// camera_set_frame_rate (the camera lock, camera/camlock.c): the sensor driver
+// turns the rate into its frame length, a line at a time. Under rate_mtx, so
+// a rate is never set into a pipeline being taken down.
+static pthread_mutex_t rate_mtx = PTHREAD_MUTEX_INITIALIZER;
+static ot_isp_pub_attr pub_saved;
+static int pub_saved_ok;
+
+// Ours: the most the running mode can be sped up to (fpvOS's drivers say, with
+// <sensor>_fastest_fps: a little over 120 in the 120 fps windows). A rate over
+// it the driver refuses without a word and keeps the last one. 0: not known
+// (another driver, or no pipeline).
+static float (*sns_fastest)(int pipe);
+
+int camera_rate_settable(void) { return 1; }
+
+float camera_fastest_fps(void) {
+    pthread_mutex_lock(&rate_mtx);
+    float (*f)(int) = sns_fastest;
+    const float v = f && pub_saved_ok ? f(VI_PIPE) : 0;
+    pthread_mutex_unlock(&rate_mtx);
+    return v > 0 ? v : 0;
+}
+
+int camera_set_frame_rate(float rate) {
+    pthread_mutex_lock(&rate_mtx);
+    int r = -1;
+    if (pub_saved_ok) {
+        pub_saved.frame_rate = rate;
+        r = ss_mpi_isp_set_pub_attr(VI_PIPE, &pub_saved);
+        if (r) printf("camera: frame rate %.3f -> %#x\n", rate, (unsigned)r);
+    }
+    pthread_mutex_unlock(&rate_mtx);
+    return r;
+}
+
 static int isp_setup(void) {
     ot_isp_sns_commbus bus;
     ot_isp_bind_attr bind;
@@ -425,6 +462,13 @@ static int isp_setup(void) {
     if (!(sns_obj = (ot_isp_sns_obj *)dlsym(sns_handle, sns->obj))) {
         fprintf(stderr, "camera: %s\n", dlerror());
         return -1;
+    }
+    {
+        char name[32];
+        snprintf(name, sizeof(name), "%s_fastest_fps", sns->name);
+        pthread_mutex_lock(&rate_mtx);
+        sns_fastest = (float (*)(int))dlsym(sns_handle, name);
+        pthread_mutex_unlock(&rate_mtx);
     }
     // Stock's order: the orientation (the driver only records it; the
     // sensor init writes it), the sensor's callbacks, its bus, then AE/AWB.
@@ -461,6 +505,10 @@ static int isp_setup(void) {
     pub.mipi_crop_attr.mipi_crop_offset.height = CAP_H;
     CHECK(ss_mpi_isp_set_pub_attr(VI_PIPE, &pub));
     CHECK(ss_mpi_isp_init(VI_PIPE));
+    pthread_mutex_lock(&rate_mtx);
+    pub_saved = pub;            // for camera_set_frame_rate (the SDK stubs have no getter)
+    pub_saved_ok = 1;
+    pthread_mutex_unlock(&rate_mtx);
     return 0;
 }
 
@@ -533,6 +581,7 @@ int camera_pipeline_create(char sensor, short width, short height, char framerat
     if (pthread_create(&isp_thread, NULL, isp_run, NULL))
         return -1;
     isp_running = 1;
+    camlock_nominal_fps(fps);       // ours: the sensor runs its mode's rate again
     return 0;
 }
 
@@ -540,6 +589,10 @@ void camera_pipeline_destroy(void) {
     ot_mpp_chn src = { OT_ID_VI, VI_PIPE, VI_CHN };
     ot_mpp_chn dst = { OT_ID_VPSS, VPSS_GRP, 0 };
 
+    pthread_mutex_lock(&rate_mtx);  // ours: no more rates set into this pipeline
+    pub_saved_ok = 0;
+    sns_fastest = NULL;
+    pthread_mutex_unlock(&rate_mtx);
     ss_mpi_sys_unbind(&src, &dst);
     ss_mpi_vpss_stop_grp(VPSS_GRP);
     ss_mpi_vpss_disable_chn(VPSS_GRP, VPSS_CHN);

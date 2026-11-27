@@ -19,6 +19,7 @@
 #include "app/config.h"
 #include "app/state.h"
 #include "ground/ground.h"
+#include "camera/camlock.h"
 #include "camera/image.h"
 #include "camera/pipeline.h"
 #include "common/clock.h"
@@ -191,15 +192,20 @@ static void send_info(void) {
     video_strips(&strips_now, &strips_max);
     char strips[24] = "";
     if (strips_max > 1) snprintf(strips, sizeof(strips), "strips=%d/%d\n", strips_now, strips_max);
+    // camlock=: its camera's frames can be held on a grid the ground gives
+    // (KA_CMD_CAM_LOCK), no faster than this in the mode running now.
+    char camlock[32] = "";
+    const double cl = camlock_fastest_fps();
+    if (cl > 0) snprintf(camlock, sizeof(camlock), "camlock=%.3f\n", cl);
     const int n = len + snprintf(out + len, sizeof(out) - (size_t)len,
-                                 "readout=%u\nexposure=%u\n%s%s%s%s%s%s%s%s%s%s%srun=%08x\n%s",
+                                 "readout=%u\nexposure=%u\n%s%s%s%s%s%s%s%s%s%s%s%srun=%08x\n%s",
                                  camera_readout_us(), (unsigned)isp.exp_time_us,
                                  camera_has_720p90() ? "720p90=1\n" : "",
                                  camera_has_864p144() ? "864p144=1\n" : "",
                                  image_max_exposure_live() ? "maxexp=1\n" : "",
                                  image_antiflicker_live() ? "antiflicker=1\n" : "",
                                  cam ? "cam_ctrl=" : "", cam ? cam : "", cam ? "\n" : "",
-                                 modes ? "modes=" : "", modes ? modes : "", modes ? "\n" : "", strips, run,
+                                 modes ? "modes=" : "", modes ? modes : "", modes ? "\n" : "", strips, camlock, run,
                                  model_max_dbm() >= 25 ? "pwr400=1\n" : "");
     ground_send((const uint8_t *)out, n < (int)sizeof(out) ? n : (int)sizeof(out) - 1);
 }

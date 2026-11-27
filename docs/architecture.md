@@ -11,7 +11,7 @@ from the stock app; what is ours is said where it is done.
 |---|---|---|
 | `protocol/kestrel_air.h` | The wire format the ground reads: the packet around each slice, header bytes, feature bits, our commands | video, ground; a ground takes this file as it is |
 | `src/app/` | Start-up (`app_run`), the stock settings file (`config.c`), the `KA_*` environment settings (`settings.c`), the flags the threads share (`state.h`) | everything |
-| `src/camera/` | The Hi3516CV610 pipeline: MIPI, VI, ISP with the sensor's driver (libsns_*.so), VPSS (`pipeline.c`); the image settings and the tuning bin (`image.c`) | video (VPSS -> encoder) |
+| `src/camera/` | The Hi3516CV610 pipeline: MIPI, VI, ISP with the sensor's driver (libsns_*.so), VPSS (`pipeline.c`); the image settings and the tuning bin (`image.c`); the camera's frames held on a grid the ground gives - its screen's refreshes, `KA_CMD_CAM_LOCK` (`camlock.c`, its arithmetic in `camlock_step.h`) | video (VPSS -> encoder), radio (the link is up) |
 | `src/video/` | The encoder channel and its tuning (`encoder.c`), the packet around each slice and the sender (`video.c`), the local packet ring (`ring.c`), `--bb-verbose` timing (`stats.c`) | camera, radio, imu |
 | `src/radio/` | ar_libre's client (`client.c`); the radio set up and run as stock does: requests, events, timers, link state (`radio.c`), channels, pairing, bandwidth, transmit power and standby, the chip's ADC | video, ground, board |
 | `src/ground/` | Messages with the ground on radio port 2: the frame (`frame.c`, no I/O), the ground's commands, the air's reports | radio, camera, video, app |
@@ -40,6 +40,7 @@ air reports <-- tick thread (version, settings, telemetry, channels) <-- radio, 
 | main | `app/app.c` | Start everything, wait for a signal, then stop the video and the camera |
 | ISP | `camera/pipeline.c` | `ss_mpi_isp_run`: the ISP's own loop |
 | image | `camera/image.c` | Every 100 ms: the tuning bin for the gain level, with hysteresis |
+| camlock | `camera/camlock.c` | Started by the first `KA_CMD_CAM_LOCK`. Every 20 ms: the captures' place on the ground's grid into the sensor's frame rate, at most ten writes a second |
 | read | `video/video.c` | Take each slice from the encoder, build its packet, put it in the ring; the encoder's life (create, recreate, stop) |
 | send | `video/video.c` | Write the ring to radio port 3, one packet at a time, pacing on the radio's backlog |
 | drop | `video/video.c` | Pause the encoder's input while its output or the send path is backed up |

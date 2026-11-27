@@ -15,6 +15,7 @@
 #include "video/internal.h"
 #include "video/ring.h"
 #include "video/stats.h"
+#include "camera/camlock.h"
 #include "camera/image.h"
 #include "imu/imu.h"
 #include "app/state.h"
@@ -276,6 +277,7 @@ static void *read_thread(void *arg) {
         }
         stash_len = 0;
         if (slice_idx == 0) seq++;
+        if (slice_idx == 0) camlock_capture(f.pts);   // ours: the camera lock's sample
 
         // Ours: after the picture's last slice, the IMU samples as SEI NAL
         // units. plen is what goes on the radio; len stays the video's own.

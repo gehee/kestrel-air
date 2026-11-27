@@ -22,3 +22,9 @@ int  camera_has_720p90(void);                 // ours: 720p at 90 fps (the P1's 
 int  camera_has_864p144(void);                // ours: and 864p144 (the OS02K10's 1536x864 window at 144 fps)
 int  camera_sensor_probe(void);               // ours: find the sensor before the first pipeline
 uint32_t camera_readout_us(void);             // ours: the sensor's readout of the picture's rows, us
+// Ours, for the camera lock (camera/camlock.c): whether the running sensor's
+// frame rate can be set at all, setting it (0: taken), and the most it may be
+// asked for in the mode running now (0: not known - its mode's own rate then).
+int   camera_rate_settable(void);
+int   camera_set_frame_rate(float rate);
+float camera_fastest_fps(void);

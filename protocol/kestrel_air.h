@@ -44,7 +44,10 @@
 // (us: each row's, as AE has it now), 864p144=1 (it has that mode), 720p90=1
 // (it has 1280x720@90; a 1280x720@120 request runs it too), pwr400=1
 // (TX power takes 400 mW and its AUTO, 401: a board that goes to 25 dBm),
-// strips=N/M (it encodes up to M strips, N now: KA_CMD_STRIPS), cam_ctrl (the camera settings it applies,
+// strips=N/M (it encodes up to M strips, N now: KA_CMD_STRIPS), camlock=F (its
+// camera's frames can be held on a grid, KA_CMD_CAM_LOCK; F the fastest rate
+// it reaches in the mode running now, fps - a grid faster than that it cannot
+// hold), cam_ctrl (the camera settings it applies,
 // of rotate,scene,ev,wb,wb_lock,sat,contrast,sharpness,3dnr,focus: a ground
 // offers only those, and White Balance's Lock current only where listed),
 // modes (the live view's sizes and rates it runs, as SET_CHN_RES asks for them:
@@ -78,6 +81,14 @@
                                // antiflicker=1 in its info. An exposure longer than a mains
                                // half-period (10 ms, 8.33 ms) is shortened to whole ones, the
                                // gain making up the rest; a shorter one is left as it is
+#define KA_CMD_CAM_LOCK 0x46   // the camera's frames held on a grid the ground gives - its
+                               // screen's refreshes, for a screen whose own timing cannot be
+                               // moved: u8 on, u32 LE a frame of the grid (us x 256), u32 LE a
+                               // capture time on it (us on the air's clock, as KA_H_PTS; the low
+                               // 32 bits of one near now). Said again every few seconds and when
+                               // it moves; without a word for 30 s, or with the link gone, the
+                               // camera goes back to its mode's rate. An air unit that takes it
+                               // says camlock=F in its info
 
 // ---- the video packet ----------------------------------------------------------
 // 00 00 00 01 | header (42) | extras (12) | slice | ee 29 55 9f

@@ -124,6 +124,10 @@ int camera_sensor_angle_tuning(void) { return 0; }
 void camera_capture_size(int *w, int *h) { *w = capture_w; *h = capture_h; }
 int camera_has_864p120(void) { return 0; }
 int camera_has_864p144(void) { return 0; }
+// No camera lock here: the sensor's rate is its mode's (camera/camlock.c).
+int camera_rate_settable(void) { return 0; }
+int camera_set_frame_rate(float rate) { (void)rate; return -1; }
+float camera_fastest_fps(void) { return 0; }
 // 720p90: fpvOS sc231ai's 720 rows at 90 fps, where the driver has them (its
 // mode parameter comes with them). The goggle then names its 1280x720@120
 // request 720p90, the rate it runs at, not the Ascent's 720p100. Once seen,
