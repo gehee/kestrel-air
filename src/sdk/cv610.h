@@ -416,6 +416,30 @@ typedef struct {
 } ot_isp_exp_info;
 _Static_assert(sizeof(ot_isp_exp_info) == 5484, "ot_isp_exp_info");
 
+// The auto exposure's attributes: read, the anti-flicker set, written back.
+// Its offset in auto_attr (ot_isp_ae_attr, at 52) from ot_common_isp.h: every
+// field before it is 4-byte aligned, so it is the same on the 32-bit unit.
+typedef enum {
+    OT_ISP_ANTIFLICKER_NORMAL_MODE = 0,   // the exposure held at whole half-periods
+    OT_ISP_ANTIFLICKER_AUTO_MODE = 1,     // let go where that would over-expose
+} ot_isp_antiflicker_mode;
+
+typedef struct {
+    td_bool enable;
+    uint8_t frequency;                     // the mains frequency, 50 or 60
+    uint8_t rsv_5[3];
+    uint32_t mode;                         // ot_isp_antiflicker_mode
+} ot_isp_antiflicker;
+_Static_assert(sizeof(ot_isp_antiflicker) == 12, "ot_isp_antiflicker");
+
+typedef struct {
+    uint8_t rsv_0[116];
+    ot_isp_antiflicker antiflicker;
+    uint8_t rsv_128[44];
+} ot_isp_exposure_attr;
+_Static_assert(sizeof(ot_isp_exposure_attr) == 172, "ot_isp_exposure_attr");
+_Static_assert(offsetof(ot_isp_exposure_attr, antiflicker) == 116, "ot_isp_exposure_attr.antiflicker");
+
 // White balance.
 typedef struct {
     uint16_t r_gain;
@@ -874,6 +898,8 @@ int32_t ss_mpi_ae_register(ot_vi_pipe pipe, const ot_isp_3a_alg_lib *lib);
 int32_t ss_mpi_ae_unregister(ot_vi_pipe pipe, const ot_isp_3a_alg_lib *lib);
 int32_t ss_mpi_isp_set_ae_route_attr(ot_vi_pipe pipe, const ot_isp_ae_route *route);
 int32_t ss_mpi_isp_query_exposure_info(ot_vi_pipe pipe, ot_isp_exp_info *info);
+int32_t ss_mpi_isp_get_exposure_attr(ot_vi_pipe pipe, ot_isp_exposure_attr *attr);
+int32_t ss_mpi_isp_set_exposure_attr(ot_vi_pipe pipe, const ot_isp_exposure_attr *attr);
 
 // libss_mpi_awb
 int32_t ss_mpi_awb_register(ot_vi_pipe pipe, const ot_isp_3a_alg_lib *lib);

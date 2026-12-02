@@ -59,6 +59,7 @@ static image_isp_info info;
 static pthread_mutex_t route_mtx = PTHREAD_MUTEX_INITIALIZER;
 static ot_isp_ae_route bin_route;
 static int have_route;
+static int antiflicker_hz;          // the goggle's Anti-Flicker: 50, 60 or 0, under route_mtx
 
 static void load_stock_tables(void) {
     FILE *f = fopen(STOCK_APP, "rb");
@@ -160,6 +161,23 @@ static void route_apply_locked(void) {
     ss_mpi_isp_set_ae_route_attr(PIPE, &r);
 }
 
+// The goggle's Anti-Flicker on the vendor AE, after each bin (its import sets
+// the AE's attributes, this one among them). Auto mode: an exposure past a
+// mains half-period is held at whole ones, a shorter one (bright light, a 120
+// or 144 fps frame, a Max Exposure under it) is left alone rather than
+// over-exposed. Under route_mtx.
+static void antiflicker_apply_locked(void) {
+    ot_isp_exposure_attr a;
+    if (ss_mpi_isp_get_exposure_attr(PIPE, &a) != 0) {
+        printf("image: anti-flicker: the AE's attributes could not be read\n");
+        return;
+    }
+    a.antiflicker.enable = antiflicker_hz ? 1 : 0;
+    a.antiflicker.frequency = (uint8_t)(antiflicker_hz ? antiflicker_hz : 50);
+    a.antiflicker.mode = OT_ISP_ANTIFLICKER_AUTO_MODE;
+    if (ss_mpi_isp_set_exposure_attr(PIPE, &a) != 0) printf("image: anti-flicker: the AE refused it\n");
+}
+
 // pq_bin_load: the tuning for gain level xg (0..3), frame rate, orientation
 // and day (scene 0) or night (2).
 static int pq_bin_load(int xg) {
@@ -197,6 +215,7 @@ static int pq_bin_load(int xg) {
             }
             have_route = 1;
             route_apply_locked();
+            antiflicker_apply_locked();
             pthread_mutex_unlock(&route_mtx);
 
             // Keep the bin's own 3DNR and sharpen for the settings built on them.
@@ -411,9 +430,19 @@ void image_low_power(int on) { (void)on; }       // print-only in stock
 // with the new cap on it, from the AE's operating point. Each bin load (a gain
 // level, a scene, a pipeline restart) takes it too.
 int image_max_exposure_live(void) { return 1; }
-// No anti-flicker here yet: the vendor AE's own is not driven.
-int image_antiflicker_live(void) { return 0; }
-int image_set_antiflicker(int hz) { (void)hz; return -1; }
+// The goggle's Anti-Flicker, likewise: on the AE at once, and with each bin.
+int image_antiflicker_live(void) { return 1; }
+int image_set_antiflicker(int hz) {
+    if (hz != 0 && hz != 50 && hz != 60) return -1;
+    pthread_mutex_lock(&route_mtx);
+    if (hz != antiflicker_hz) {
+        antiflicker_hz = hz;
+        if (hz) printf("image: anti-flicker for %d Hz mains\n", hz); else puts("image: anti-flicker off");
+        if (have_route && isp_running) antiflicker_apply_locked();
+    }
+    pthread_mutex_unlock(&route_mtx);
+    return 0;
+}
 int image_set_max_exposure(unsigned us) {
     if (us > 1000000) return -1;
     pthread_mutex_lock(&route_mtx);

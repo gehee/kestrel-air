@@ -85,8 +85,10 @@ libss_mpi_isp.so ss_mpi_isp_set_sharpen_attr
 
 libss_mpi_ae.so ss_mpi_ae_register
 libss_mpi_ae.so ss_mpi_ae_unregister
+libss_mpi_ae.so ss_mpi_isp_get_exposure_attr
 libss_mpi_ae.so ss_mpi_isp_query_exposure_info
 libss_mpi_ae.so ss_mpi_isp_set_ae_route_attr
+libss_mpi_ae.so ss_mpi_isp_set_exposure_attr
 
 libss_mpi_awb.so ss_mpi_awb_register
 libss_mpi_awb.so ss_mpi_awb_unregister
