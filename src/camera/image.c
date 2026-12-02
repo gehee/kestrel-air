@@ -162,10 +162,16 @@ static void route_apply_locked(void) {
 }
 
 // The goggle's Anti-Flicker on the vendor AE, after each bin (its import sets
-// the AE's attributes, this one among them). Auto mode: an exposure past a
-// mains half-period is held at whole ones, a shorter one (bright light, a 120
-// or 144 fps frame, a Max Exposure under it) is left alone rather than
-// over-exposed. Under route_mtx.
+// the AE's attributes, this one among them). The normal mode, with the
+// subflicker: the exposure held at whole mains half-periods, a short one
+// lengthened to one, the gain at its least and the picture brighter than
+// asked, until it is more than SUBFLICKER_LUMA above the AE's target; past
+// that (daylight) shortened again, so it flickers rather than goes white.
+// The auto mode alone never lengthens: the bins' routes reach 4x gain at
+// 1 ms before they lengthen the exposure, so indoors at 100 fps it sat at
+// 1.3 ms and every light beat in the picture (a Lite+, 2026-12-01).
+// Under route_mtx.
+#define SUBFLICKER_LUMA 50      // the vendor's own default; 10 let a lit room go
 static void antiflicker_apply_locked(void) {
     ot_isp_exposure_attr a;
     if (ss_mpi_isp_get_exposure_attr(PIPE, &a) != 0) {
@@ -174,7 +180,9 @@ static void antiflicker_apply_locked(void) {
     }
     a.antiflicker.enable = antiflicker_hz ? 1 : 0;
     a.antiflicker.frequency = (uint8_t)(antiflicker_hz ? antiflicker_hz : 50);
-    a.antiflicker.mode = OT_ISP_ANTIFLICKER_AUTO_MODE;
+    a.antiflicker.mode = OT_ISP_ANTIFLICKER_NORMAL_MODE;
+    a.subflicker.enable = antiflicker_hz ? 1 : 0;
+    a.subflicker.luma_diff = SUBFLICKER_LUMA;
     if (ss_mpi_isp_set_exposure_attr(PIPE, &a) != 0) printf("image: anti-flicker: the AE refused it\n");
 }
 

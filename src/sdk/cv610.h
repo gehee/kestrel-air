@@ -432,13 +432,24 @@ typedef struct {
 } ot_isp_antiflicker;
 _Static_assert(sizeof(ot_isp_antiflicker) == 12, "ot_isp_antiflicker");
 
+// With the normal mode: the exposure held at a half-period while the picture
+// is at most luma_diff above the AE's target, shortened past that.
+typedef struct {
+    td_bool enable;
+    uint8_t luma_diff;                     // 0..100
+    uint8_t rsv_5[3];
+} ot_isp_subflicker;
+_Static_assert(sizeof(ot_isp_subflicker) == 8, "ot_isp_subflicker");
+
 typedef struct {
     uint8_t rsv_0[116];
     ot_isp_antiflicker antiflicker;
-    uint8_t rsv_128[44];
+    ot_isp_subflicker subflicker;
+    uint8_t rsv_136[36];
 } ot_isp_exposure_attr;
 _Static_assert(sizeof(ot_isp_exposure_attr) == 172, "ot_isp_exposure_attr");
 _Static_assert(offsetof(ot_isp_exposure_attr, antiflicker) == 116, "ot_isp_exposure_attr.antiflicker");
+_Static_assert(offsetof(ot_isp_exposure_attr, subflicker) == 128, "ot_isp_exposure_attr.subflicker");
 
 // White balance.
 typedef struct {
