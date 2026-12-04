@@ -3,8 +3,10 @@
 #include "camera/pipeline.h"
 #include "backends/ar9311/camera.h"
 #include "camera/image.h"
+#include "camera/camlock.h"
 #include <dirent.h>
 #include <fcntl.h>
+#include <math.h>
 #include <stdlib.h>
 #include <linux/v4l2-subdev.h>
 #include <linux/videodev2.h>
@@ -93,8 +95,13 @@ int camera_pipeline_create(char sensor, short w, short h, char rate, int slices)
         image_apply_all();
     }
     capture_w = w; capture_h = h;
-    return camera_sensor_probe() || ar9311_node("ar-cvisp", p, sizeof(p)) ||
-        ar9311_node("C&M Wave5 VPU encoder", p, sizeof(p)) ? -1 : 0;
+    if (camera_sensor_probe() || ar9311_node("ar-cvisp", p, sizeof(p)) ||
+        ar9311_node("C&M Wave5 VPU encoder", p, sizeof(p)))
+        return -1;
+    // The camera lock: the sensor runs its mode's own rate again (each
+    // stream starts there, sc231ai.c), the rate it is held near.
+    camlock_nominal_fps(rate);
+    return 0;
 }
 void camera_pipeline_destroy(void) { }
 void camera_system_deinit(void) { }
@@ -124,10 +131,81 @@ int camera_sensor_angle_tuning(void) { return 0; }
 void camera_capture_size(int *w, int *h) { *w = capture_w; *h = capture_h; }
 int camera_has_864p120(void) { return 0; }
 int camera_has_864p144(void) { return 0; }
-// No camera lock here: the sensor's rate is its mode's (camera/camlock.c).
-int camera_rate_settable(void) { return 0; }
-int camera_set_frame_rate(float rate) { (void)rate; return -1; }
-float camera_fastest_fps(void) { return 0; }
+// The camera lock (camera/camlock.c): fpvOS sc231ai's vertical blanking,
+// settable while streaming, sets the frame length a line (14.8 us) at a time
+// - the rate's frame in lines, less the rows. The line is the subdevice's
+// (width + horizontal blanking at its pixel rate), the shortest frame its
+// blanking control's minimum. A driver whose blanking is read-only (before
+// fpvOS 2026.12) takes no lock: the camera keeps its mode's rate.
+struct sensor_frame { double line_s; int rows, vblank_min, vblank_max; };
+
+static int sensor_frame(int fd, struct sensor_frame *sf) {
+    struct v4l2_subdev_format f = { .which = V4L2_SUBDEV_FORMAT_ACTIVE, .pad = 0 };
+    struct v4l2_ext_control c[2] = { { .id = V4L2_CID_PIXEL_RATE }, { .id = V4L2_CID_HBLANK } };
+    struct v4l2_ext_controls cs = { .which = V4L2_CTRL_WHICH_CUR_VAL, .count = 2, .controls = c };
+    struct v4l2_queryctrl q = { .id = V4L2_CID_VBLANK };
+    if (ioctl(fd, VIDIOC_SUBDEV_G_FMT, &f) || ioctl(fd, VIDIOC_G_EXT_CTRLS, &cs) ||
+        ioctl(fd, VIDIOC_QUERYCTRL, &q) || c[0].value64 <= 0 || c[1].value < 0 || !f.format.height)
+        return -1;
+    if (q.flags & (V4L2_CTRL_FLAG_READ_ONLY | V4L2_CTRL_FLAG_DISABLED)) return -1;
+    sf->line_s = (double)(f.format.width + (uint32_t)c[1].value) / (double)c[0].value64;
+    sf->rows = (int)f.format.height;
+    sf->vblank_min = q.minimum;
+    sf->vblank_max = q.maximum;
+    return 0;
+}
+
+static int sensor_fd(int flags) {
+    char path[128];
+    if (ar9311_node("sc231ai", path, sizeof(path))) return -1;
+    return open(path, flags | O_CLOEXEC);
+}
+
+int camera_rate_settable(void) {
+    static int known = -1;
+    if (known < 0) {
+        struct sensor_frame sf;
+        const int fd = sensor_fd(O_RDONLY);
+        if (fd < 0) return 0;   // not there yet: asked again later
+        known = !sensor_frame(fd, &sf);
+        close(fd);
+        printf("camera: frame length %s\n", known ? "settable while streaming (camera lock)"
+                                                 : "fixed by this sensor driver (no camera lock)");
+    }
+    return known;
+}
+
+int camera_set_frame_rate(float rate) {
+    struct sensor_frame sf;
+    const int fd = sensor_fd(O_RDWR);
+    if (fd < 0 || rate <= 0) { if (fd >= 0) close(fd); return -1; }
+    int r = sensor_frame(fd, &sf);
+    if (!r) {
+        int vblank = (int)lround(1.0 / ((double)rate * sf.line_s)) - sf.rows;
+        if (vblank < sf.vblank_min) vblank = sf.vblank_min;
+        if (vblank > sf.vblank_max) vblank = sf.vblank_max;
+        struct v4l2_ext_control c = { .id = V4L2_CID_VBLANK, .value = vblank };
+        struct v4l2_ext_controls cs = { .which = V4L2_CTRL_WHICH_CUR_VAL, .count = 1, .controls = &c };
+        r = ioctl(fd, VIDIOC_S_EXT_CTRLS, &cs);
+        if (r) perror("camera: frame length (vertical blanking)");
+        static int logged;
+        if (!r && logged < 4) {
+            printf("camera: %.3f fps: frame length %d lines\n", rate, sf.rows + vblank);
+            logged++;
+        }
+    }
+    close(fd);
+    return r ? -1 : 0;
+}
+
+float camera_fastest_fps(void) {
+    struct sensor_frame sf;
+    const int fd = sensor_fd(O_RDONLY);
+    if (fd < 0) return 0;
+    const int r = sensor_frame(fd, &sf);
+    close(fd);
+    return r ? 0 : (float)(1.0 / ((double)(sf.rows + sf.vblank_min) * sf.line_s));
+}
 // 720p90: fpvOS sc231ai's 720 rows at 90 fps, where the driver has them (its
 // mode parameter comes with them). The goggle then names its 1280x720@120
 // request 720p90, the rate it runs at, not the Ascent's 720p100. Once seen,
