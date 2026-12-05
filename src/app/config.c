@@ -34,7 +34,7 @@ static struct { const char *key; int val; } keys[] = {
     { "rec_pack_durtion", 5 }, { "cam_2dnr_strength", 1 }, { "cam_max_iso_mode", 0 },
     { "cam_anti_flicker_en", 0 }, { "bb_power_mw", 25 }, { "sys_standby_mode", 1 },
     { "sys_thermal_c", 95 }, { "sys_thermal_cap_dbm", 20 },
-    { "video_strategy", 0 },
+    { "video_strategy", 0 }, { "allow_spectators", 1 },
 #ifdef KA_PLATFORM_AR9311
     { "wb_lock_red", 0 }, { "wb_lock_blue", 0 },
 #endif
