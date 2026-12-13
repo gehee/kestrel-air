@@ -206,7 +206,7 @@ static void send_info(void) {
     const double cl = camlock_fastest_fps();
     if (cl > 0) snprintf(camlock, sizeof(camlock), "camlock=%.3f\n", cl);
     const int n = len + snprintf(out + len, sizeof(out) - (size_t)len,
-                                 "readout=%u\nexposure=%u\n%s%s%s%s%s%s%s%s%s%s%s%s%srun=%08x\n%s",
+                                 "readout=%u\nexposure=%u\nar=1\n%s%s%s%s%s%s%s%s%s%s%s%s%srun=%08x\n%s",
                                  camera_readout_us(), (unsigned)isp.exp_time_us,
                                  camera_has_720p90() ? "720p90=1\n" : "",
                                  camera_has_864p144() ? "864p144=1\n" : "",
