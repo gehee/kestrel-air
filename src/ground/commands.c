@@ -17,6 +17,7 @@
 #include "app/config.h"
 #include "app/state.h"
 #include "ground/ground.h"
+#include "audio/audio.h"
 #include "camera/camlock.h"
 #include "camera/image.h"
 #ifdef KA_PLATFORM_AR9311
@@ -316,7 +317,7 @@ void dispatch(const uint8_t *p, int len) {
         }
         break;
     case 0x1e: config_reset(v); break;
-    case 0x2b: printf("ground: audio chn %d on %d (no audio here)\n", len > 1 ? p[1] : 0, len > 2 ? p[2] : 0); break;
+    case 0x2b: audio_set_enabled(len > 1 ? p[1] : 0, len > 2 ? p[2] : 0); break;
     case 0x2d: if (len >= 2 && p[1] == 10) radio_relay_update(p + 2, len - 2); break;
     // Ours. Stock ignores it, and stock's ground sends it with 0 at every
     // link-up, which must stay a no-op (the radio picks its bandwidth itself).
