@@ -30,9 +30,13 @@ build at an ARM musl toolchain:
 ```bash
 make CROSS_COMPILE=<toolchain prefix> ARLIBRE=<ar_libre checkout>
 ```
+The toolchain must be softfp (`-mfloat-abi=softfp`, interpreter
+`/lib/ld-musl-arm.so.1`), as the stock binary is: a hard-float build
+(`/lib/ld-musl-armhf.so.1`) has no loader on the unit and does not exec
+at all.
 `make test` builds and runs the host-side tests (`tests/`) with the host's
 compiler: the protocol header, the ground messages' framing, the checksums,
-JSON and the packet ring. They need neither the toolchain nor ar_libre.
+JSON, the packet ring and the G.726 encoder's framing. They need neither the toolchain nor ar_libre.
 
 `ARLIBRE` is an ar_libre checkout whose library is built first:
 `make -C $ARLIBRE/lib CROSS_COMPILE=<toolchain prefix>`.
@@ -80,6 +84,7 @@ src/radio/               the AR8030: ar_libre client, link setup, events, bandwi
 src/ground/              messages with the ground: framing, commands, periodic reports
 src/unit/                the board (Lite or Lite+, key, LEDs, debug commands) and the flight controller link
 src/imu/                 the IMU and its SEI messages
+src/audio/               Lite+ microphone audio: capture, G.726LE encode, fmt 3 packets
 src/common/              clocks, checksums, JSON
 src/sdk/cv610.h          the MPI interface kestrel-air uses
 stubs/                   the libraries' functions, for the stub libraries it links against
@@ -168,6 +173,18 @@ It is off by default: stock grounds were never tried with it.
 `kestrel-gnd` drops SEI before the decoder, so the DVR does not keep it yet.
 `KA_DUMP=/tmp/s.h265 kestrel-air --imu ...` keeps the first 8 MiB sent (`KA_DUMP_KB`)
 as an Annex-B stream, the IMU SEI included.
+
+## Audio (Lite+)
+The Lite+ camera head has a microphone where the Lite has its IMU. On the
+ground's cmd 0x2b (stock's audio-send enable, sent while recording with
+the ground's audio switch on) kestrel-air captures 8 kHz mono PCM,
+encodes it in software as G.726LE 24 kbit/s (3 bits/sample, LSB-first)
+and sends stock's fmt 3 packets on radio port 2: an 8-byte header
+(type 6, fmt 3, sequence, pts_ms) and 192 bytes for 512 samples (64 ms).
+It is off by default and nothing is captured until the ground enables
+it; the Lite and the AR9311 backend ignore the command. A ground needs
+the matching receive/decode side to record it; without one the packets
+are simply not used.
 
 ## License
 GPL-3.0 ([LICENSE](LICENSE)), with an additional permission to combine

@@ -12,8 +12,9 @@
 //  - four TX power offsets, two groups of two paths, instead of two
 //    (radio/radio.c);
 //  - a front-end module (FEM) switched to high power above 23 dBm, low power
-//    otherwise and at start (radio/power.c).
-// Not done: the Lite+ also sends audio, which kestrel-air does not.
+//    otherwise and at start (radio/power.c);
+//  - microphone audio to the ground on cmd 0x2b (audio/audio.c); the Lite
+//    has no microphone and ignores the command.
 // The radio chip firmware and config (bb_demo_sky_cx472.img and
 // bb_config_sky_cx472*.json on the Lite+) are picked by air/start.sh.
 #include "unit/model.h"
