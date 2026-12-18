@@ -94,6 +94,12 @@
                                // it moves; without a word for 30 s, or with the link gone, the
                                // camera goes back to its mode's rate. An air unit that takes it
                                // says camlock=F in its info
+#define KA_CMD_AR       0x47   // u8: the ground races the AR gates (1) or not (0): the flight
+                               // controller's attitude, height and GPS polled often, and every
+                               // polled answer in the video's SEI with its own time. An air unit
+                               // that takes it says ar=1 in its info. Until a ground says (and
+                               // again when the link drops) it is on only where the flight
+                               // controller has a GPS: an older ground that races them says nothing
 
 // ---- the video packet ----------------------------------------------------------
 // 00 00 00 01 | header (42) | extras (12) | slice | ee 29 55 9f

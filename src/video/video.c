@@ -18,6 +18,7 @@
 #include "camera/camlock.h"
 #include "camera/image.h"
 #include "imu/imu.h"
+#include "unit/fc.h"
 #include "app/state.h"
 #include "radio/frameclock.h"
 #include "video/aptrack.h"
@@ -292,6 +293,9 @@ static void *read_thread(void *arg) {
         uint32_t plen = len;
         if (f.frame_end && imu_dev && len + 512 < PKT_MAX - HDR - EXT - 4)
             plen += imu_sei(payload + len, PKT_MAX - HDR - EXT - 4 - len, f.pts, seq);
+        // And the flight controller's answers that came meanwhile, each with its own time.
+        if (f.frame_end && plen + 512 < PKT_MAX - HDR - EXT - 4)
+            plen += fc_sei(payload + plen, PKT_MAX - HDR - EXT - 4 - plen, f.pts, seq);
 
         uint32_t now = raw_ms();
         uint8_t *h = pkt + 4;
@@ -523,6 +527,7 @@ void video_link(int up) {
     // Strips only for the ground that asked (KA_CMD_STRIPS): whatever ground
     // the link finds next asks again (video_strips_link).
     video_strips_link(up);
+    if (!up) fc_set_ar(-1);    // likewise what it said of the AR gates (KA_CMD_AR)
 }
 
 int video_start(void) {
