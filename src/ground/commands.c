@@ -13,6 +13,7 @@
 
 #include "app/app.h"
 #include "platform/platform.h"
+#include "unit/fc.h"
 #include "unit/model.h"
 #include "app/config.h"
 #include "app/state.h"
@@ -238,7 +239,7 @@ void dispatch(const uint8_t *p, int len) {
     // A kestrel-gnd's own command (it sends one in every link-up's handshake):
     // the ground on this link may ask for strips again, later than a stock one
     // would have shown itself.
-    if (id >= KA_CMD_MAX_KBPS && id <= KA_CMD_CAM_LOCK) video_strips_kestrel_ground();
+    if (id >= KA_CMD_MAX_KBPS && id <= KA_CMD_AR) video_strips_kestrel_ground();
     switch (id) {
     case 0x01: if (len < 5) { puts("ground: argument missing"); break; }
                cfg_set("scenes", v); cfg_save(); image_set_scene(v); break;
@@ -331,6 +332,7 @@ void dispatch(const uint8_t *p, int len) {
     case KA_CMD_CAM_LOCK:
         if (len >= 10) camlock_set(p[1], (uint32_t)u32at(p + 2), (uint32_t)u32at(p + 6));
         break;
+    case KA_CMD_AR:       if (len >= 2) fc_set_ar(p[1]); break;
     // No flight logs on the air unit's flash any more, whatever the goggle's
     // Debug Info says (/tmp/air.log, in RAM, has the same output).
     case KA_CMD_LOGS:     break;
