@@ -29,6 +29,7 @@ typedef struct {
     uint32_t lost;      // writes never acknowledged (dropped by the radio)
     int lat_us[1024];   // write -> acknowledgement, collected for statistics
     int nlat;
+    int watched;        // bbc_write_async: ar_libre reports each piece's reply
     bbc_rx_cb rx;
     void *rx_arg;
 } bbc_sock;
@@ -64,13 +65,15 @@ int bbc_ioctl_connect(bbc_ioctl_conn *c);
 int bbc_ioctl(bbc_ioctl_conn *c, uint32_t req, const void *in, uint32_t inlen,
               void *out, uint32_t outlen, uint32_t *got, int timeout_ms);
 
-// Pipelined writes: send without waiting for this write's acknowledgement,
-// waiting only while `window` writes are already unacknowledged (up to
-// timeout_ms). Acknowledgements are matched in order. Returns 0 when sent,
-// -1 on a timeout or a dead connection (the data was not sent). Stock
-// never does this: it waits for every acknowledgement (bbc_write).
+// Pipelined writes: all of data, its pieces sent back to back instead of
+// each after the acknowledgement of the one before (ar_libre's
+// arlink_socket_write_all; `window` is only whether to, ar_libre keeps up to
+// 8 pieces in flight). Returns 0 once the radio has taken all of it, -1 on a
+// timeout or a dead connection. Stock never does this: it waits for every
+// acknowledgement (bbc_write).
 int bbc_write_async(bbc_sock *s, const void *data, uint32_t len, int window, int timeout_ms);
-// Copy out and reset the write -> ack latencies (us) gathered so far.
+// Copy out and reset the write -> ack latencies (us) gathered so far: of each
+// piece once bbc_write_async has run.
 int bbc_take_latencies(bbc_sock *s, int *out, int max, uint32_t *partial, uint32_t *lost);
 
 // Baseband events (class 3): a connection of their own, asked for with

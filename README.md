@@ -95,7 +95,7 @@ The picture size, frame rate and camera angle come from the unit's own
 
 | Option | | Default |
 |---|---|---|
-| `--bb-window N` | video writes to the radio allowed in flight, unacknowledged | `1` (as stock) |
+| `--bb-window N` | above 1, each video packet's pieces (10 KiB writes) go to the radio back to back instead of each after the reply to the one before (ar_libre's `arlink_socket_write_all`, up to 8 in flight whatever N is) | `1` (as stock) |
 | `--max-exposure-us US` | cap the sensor exposure (a goggle's VIDEO > Max Exposure changes it while it runs) | `0` (the tuning's own) |
 | `--imu` | IMU data for the ground: the camera's IMU, its samples in the video as SEI (the Lite, below), else the flight controller's, polled over MSP (the Lite+, the P1) | off |
 | `--imu-dev PATH` | `--imu` on another spidev node | `/dev/spidev0.0` |

@@ -38,13 +38,13 @@ void tstat_add(uint64_t pts, uint64_t got, uint64_t start, uint64_t end, int las
         tstat_line("capture -> first slice out", ts.first, ts.nf);
         tstat_line("capture -> last slice out", ts.last, ts.nl);
         tstat_line("slice out -> send start", ts.queue, ts.nq);
-        tstat_line(video_window > 1 ? "send call (window wait)" : "send start -> radio ack", ts.write, ts.nq);
+        tstat_line(video_window > 1 ? "send call (back to back)" : "send start -> radio ack", ts.write, ts.nq);
         if (video_window > 1) {
             static int lat[1024];
             uint32_t partial = 0, lost = 0;
             int n = bbc_take_latencies(&radio_video, lat, 1024, &partial, &lost);
-            tstat_line("write -> radio ack", lat, n);
-            if (partial || lost) printf("  %u partial acknowledgements, %u writes never acknowledged\n", partial, lost);
+            tstat_line("piece write -> radio ack", lat, n);
+            if (partial || lost) printf("  %u pieces taken in part, %u refused or unanswered (written again)\n", partial, lost);
         }
         if (imu_dev) {
             static uint64_t last_samples, last_sei_bytes;
