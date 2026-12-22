@@ -45,7 +45,7 @@
 #define PKT_MAX 0x80000
 
 int video_verbose;
-int video_window = 1;   // --bb-window: unacknowledged video writes allowed (1 = stock)
+int video_window = 8;   // --bb-window: unacknowledged video writes allowed (1 = stock)
 volatile int video_stream_flag = -1;   // 1 got a packet, 0 a 50 ms wait came up empty
 
 int width = 1920, height = 1080, fps = 100, src_fps = 100;   // fps: encoded, src_fps: sensor
