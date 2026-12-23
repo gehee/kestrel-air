@@ -269,14 +269,15 @@ int app_run(volatile sig_atomic_t *keep_running) {
     }
 
     // The radio. A radio that will not come up leaves the unit running,
-    // with the LEDs saying so, as stock does. Video and the ground's messages
-    // wait for a camera.
+    // with the LEDs saying so, as stock does. Video waits for a camera;
+    // the ground's reports do not: the info tab (status, power options)
+    // needs no video.
     radio_hooks hooks = { set_bitrate, tgt_fps, flying };
     if (radio_start(&hooks)) {
         fprintf(stderr, "app: radio setup failed\n");
         radio_init_failed = 1;
-    } else if (camera) {
-        video_start();
+    } else {
+        if (camera) video_start();
         ground_start();
     }
     if (platform_fc_device()) fc_start(platform_fc_device());
@@ -299,7 +300,6 @@ int app_run(volatile sig_atomic_t *keep_running) {
         puts("app: camera up");
         if (!radio_init_failed) {
             video_start();
-            ground_start();
             ready(1);
         }
     }
