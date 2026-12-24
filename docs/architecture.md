@@ -16,6 +16,7 @@ from the stock app; what is ours is said where it is done.
 | `src/radio/` | ar_libre's client (`client.c`); the radio set up and run as stock does: requests, events, timers, link state (`radio.c`), channels, pairing, bandwidth, transmit power and standby, the chip's ADC | video, ground, board |
 | `src/ground/` | Messages with the ground on radio port 2: the frame (`frame.c`, no I/O), the ground's commands, the air's reports | radio, camera, video, app |
 | `src/unit/` | The board: Lite or Lite+ (`model.c`), pairing key, LEDs, debug commands (`board.c`); the flight controller over MSP (`fc.c`) | radio, ground |
+| `src/audio/` | Lite+ microphone capture (kernel AI ioctls, as stock), software G.726LE 24 kbit/s encode, stock fmt 3 packets; off until the ground's cmd 0x2b, no-op on the Lite and AR9311 | ground, unit |
 | `src/imu/` | The ICM-40609-D, sampled at 1 kHz, its samples carried as SEI after each picture | video |
 | `src/common/` | Clocks, CRC-32C and CRC-8, a small JSON tree | everything |
 
@@ -31,6 +32,7 @@ sensor -> VI -> ISP -> VPSS -> encoder --(slices)--> read thread --> ring --> se
                                     |                                               |
 ground --> radio port 2 --> ground rx thread --> commands --> camera / video / radio settings
 air reports <-- tick thread (version, settings, telemetry, channels) <-- radio, image, board
+microphone (Lite+) --> audio capture/encode thread --> fmt 3 packets --> ground port 2 (only on cmd 0x2b)
 ```
 
 ## Threads
@@ -55,6 +57,7 @@ air reports <-- tick thread (version, settings, telemetry, channels) <-- radio, 
 | apply | `ground/commands.c` | One per INIT_CFG that changes something: apply it off the rx thread |
 | key, LED, debug | `unit/board.c` | The pairing key, the LED state machine (100 ms), debug commands on UDP 4486 |
 | fc rx, fc poll, fc forward | `unit/fc.c` | MSP from the flight controller, polling it every 20 ms, forwarding responses to the ground |
+| audio | `audio/audio.c` | Started by cmd 0x2b on the Lite+: capture, encode and send fmt 3 packets until disabled |
 | IMU | `imu/imu.c` | The IMU's FIFO at 1 kHz |
 
 What several threads read and write is either in `app/state.h` (C11 atomics)
@@ -103,6 +106,6 @@ it:
 ## Tests
 
 `make test` builds `tests/` with the host's compiler: the protocol header,
-the ground frame, the checksums, JSON, the packet ring, the settings and heat
-protection's decisions.
+the ground frame, the checksums, JSON, the packet ring, the settings, heat
+protection's decisions and the G.726 encoder's framing.
 Everything that needs the SDK or the radio is checked on the unit.
