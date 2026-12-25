@@ -446,6 +446,24 @@ int venc_create(int kbps) {
 	cf.fmt.pix_mp.pixelformat = V4L2_PIX_FMT_YUV420M;
 	checked(capture_fd, VIDIOC_S_FMT, &cf, "camera S_FMT");
 	checked(capture_fd, VIDIOC_G_FMT, &cf, "camera G_FMT");
+	// A frame larger than the picture in both dimensions, at an aspect the
+	// check below refuses (the frame's own, not 4:3): a full-sensor readout
+	// above a 1080p picture. The capture driver's output 3 scales the frame
+	// down to at most half, in 16-pixel lines and 8-pixel rows (ar-cvisp's
+	// own rule), so ask for the picture's size and the node delivers the
+	// scaled frame, as 720p60 does. A driver without scaling answers every
+	// S_FMT with the frame, and the check below reports it.
+	if (!ar9311_capture_scaled() && cf.fmt.pix_mp.height != (unsigned)height &&
+	    !aspect_is_4x3(width, height) &&
+	    cf.fmt.pix_mp.width >= (unsigned)width && cf.fmt.pix_mp.height >= (unsigned)height &&
+	    (unsigned)width * 2 >= cf.fmt.pix_mp.width &&
+	    (unsigned)height * 2 >= cf.fmt.pix_mp.height &&
+	    !(width % 16) && !(height % 8)) {
+		cf.fmt.pix_mp.width = (unsigned)width;
+		cf.fmt.pix_mp.height = (unsigned)height;
+		checked(capture_fd, VIDIOC_S_FMT, &cf, "camera S_FMT scaled");
+		checked(capture_fd, VIDIOC_G_FMT, &cf, "camera G_FMT scaled");
+	}
 	struct v4l2_pix_format_mplane *f = &cf.fmt.pix_mp;
 	if (f->pixelformat != V4L2_PIX_FMT_YUV420M || f->num_planes != PLANES) {
 		fprintf(stderr, "camera must provide three-plane YUV420M\n");
