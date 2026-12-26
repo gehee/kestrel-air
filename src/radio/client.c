@@ -4,7 +4,7 @@
 //
 // The library connects once for the whole process and subscribes to every
 // event itself; the calls here map onto it one for one. Pipelined writes
-// (bbc_write_async, --bb-window above 1) are written synchronously for now.
+// (bbc_write_async, --bb-window above 1) send a buffer's pieces back to back.
 #include "radio/client.h"
 
 void bbc_bus_watchdog_start(void);   // below
@@ -131,13 +131,37 @@ int bbc_ioctl(bbc_ioctl_conn *c, uint32_t req, const void *in, uint32_t inlen,
     return r < 0 ? -1 : r;
 }
 
-// Synchronous for now: the whole buffer written before returning.
+// Each piece's reply, as ar_libre collects it: its time from sending, and
+// whether the chip took all of it.
+static void on_write(int sockfd, uint32_t len, int32_t taken, uint64_t ns, void *user) {
+    (void)sockfd;
+    bbc_sock *s = user;
+    pthread_mutex_lock(&s->mtx);
+    if (taken < 0) s->lost++;
+    else {
+        if (s->nlat < 1024) s->lat_us[s->nlat++] = (int)(ns / 1000);
+        if ((uint32_t)taken < len) s->partial++;
+    }
+    pthread_mutex_unlock(&s->mtx);
+}
+
+// The whole buffer, its pieces (one write each, at most ar_libre's 10 KiB)
+// sent back to back rather than each after the reply to the one before: on
+// the P1's SDIO ~0.4 ms sooner a piece. The chip queues one write at a time
+// and refuses one that comes too soon; what it refused is written again from
+// where it stopped. The window is only on or off: ar_libre keeps up to 8
+// pieces in flight.
 int bbc_write_async(bbc_sock *s, const void *data, uint32_t len, int window, int timeout_ms) {
     (void)window;
+    if (!s->alive) return -1;
+    if (!s->watched) {
+        arlink_socket_on_write(s->fd, on_write, s);
+        s->watched = 1;
+    }
     const uint8_t *p = data;
     uint32_t off = 0;
     while (off < len) {
-        int w = bbc_write(s, p + off, len - off, timeout_ms);
+        int w = arlink_socket_write_all(s->fd, p + off, len - off, timeout_ms);
         if (w <= 0) return -1;
         off += (uint32_t)w;
     }
