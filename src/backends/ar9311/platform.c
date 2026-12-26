@@ -1,5 +1,6 @@
 // P1 wiring belongs to Linux's device tree, not HiSilicon MMIO or GPIO numbers.
 #include "platform/platform.h"
+#include "unit/model.h"
 #include "camera/pipeline.h"
 #include "camera/aspect.h"
 #include <limits.h>
@@ -48,12 +49,15 @@ int platform_sensor_fps(int fps) { return fps == 120 || fps == 100 ? 100 : fps =
 // sensor driver has it. A goggle offers no other.
 const char *platform_modes(void) {
     static char m[128];
+    static int said;
     snprintf(m, sizeof(m), "1920x1080@60%s%s%s%s%s",
              camera_has_scaled_720p() ? ",1280x720@60" : "",
              camera_has_720p90() ? ",1280x720@90" : "",
              camera_has_720p100() ? ",1280x720@120" : "",
              camera_has_50fps() ? ",1920x1080@50" : "",
              camera_has_50fps() && camera_has_scaled_720p() ? ",1280x720@50" : "");
+    if (!said++) printf("platform: modes %s (scaled720p %d, 720p90 %d, 720p100 %d)\n",
+                        m, camera_has_scaled_720p(), camera_has_720p90(), camera_has_720p100());
     return m;
 }
 // The flight controller's UART: stock's ttyS1 (serial@1504000), which fpvOS's
@@ -97,7 +101,38 @@ int platform_cpu_temp_x100(void) {
     long mdeg;
     return ar9311_hwmon("temp1_input", &mdeg) ? (int)(mdeg / 10) : INT_MIN;
 }
-int platform_hw_ver_mv(void) { return -1; }
+// The board-ID voltage: the SAR ADC's channel 1, in millivolts (the supply is
+// channel 0, as the device tree says; stock read its board ID from channel 1
+// too - the hisilicon boards' LSADC channel 1, and stock's c401-generation
+// ar_lowdelay from in_voltage1). The iio device is the AR9311's SAR ADC
+// (artosyn-adc, the kernel's drivers/iio/adc/artosyn_adc.c), its channels'
+// millivolts at in_voltageN_input. The board-ID ladder is static: one read.
+int platform_hw_ver_mv(void) {
+    static char path[64];
+    static int looked;
+    if (!looked) {
+        looked = 1;
+        for (int i = 0; i < 16 && !path[0]; i++) {
+            char p[64], name[32] = "";
+            snprintf(p, sizeof(p), "/sys/bus/iio/devices/iio:device%d/name", i);
+            FILE *f = fopen(p, "r");
+            if (!f) continue;
+            if (fgets(name, sizeof(name), f) && !strncmp(name, "artosyn-adc", 11))
+                snprintf(path, sizeof(path), "/sys/bus/iio/devices/iio:device%d/in_voltage1_input", i);
+            fclose(f);
+        }
+        if (!path[0]) puts("platform: no artosyn-adc - no board-ID version");
+    }
+    if (!path[0]) return -1;
+    long mv;
+    FILE *f = fopen(path, "r");
+    if (!f || fscanf(f, "%ld", &mv) != 1) {
+        if (f) fclose(f);
+        return -1;
+    }
+    fclose(f);
+    return (int)mv;
+}
 // The board's supply, its in0 (SAR ADC channel and divider from the device
 // tree; the P1's: channel 0, x10.09, the FC connector's 5 V), when the
 // kernel's driver has it.
@@ -109,6 +144,7 @@ int platform_supply_mv(void) {
 int platform_key_open(void) {
     DIR *d = opendir("/dev/input");
     struct dirent *e;
+    const char *want = model_bind_input();
     int found = -1;
     if (!d) return -1;
     while ((e = readdir(d))) {
@@ -117,7 +153,7 @@ int platform_key_open(void) {
         snprintf(path, sizeof(path), "/dev/input/%s", e->d_name);
         int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
-        if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) >= 0 && !strcmp(name, "p1-air-bind")) {
+        if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) >= 0 && want && !strcmp(name, want)) {
             if (found >= 0) { close(fd); close(found); closedir(d); errno = EEXIST; return -1; }
             found = fd;
         } else close(fd);
@@ -134,8 +170,8 @@ int platform_key_read(int fd, char *value) {
 }
 int platform_key_upgrade(void) { return 0; }
 void platform_led_set(int red, int on) {
-    const char *path = red ? "/sys/class/leds/p1-air:status-0/brightness" :
-                             "/sys/class/leds/p1-air:status-1/brightness";
+    const char *path = model_led_path(red);
+    if (!path) return;
     int fd = open(path, O_WRONLY | O_CLOEXEC);
     if (fd < 0) return;
     if (write(fd, on ? "1" : "0", 1) < 0) { /* LED faults must not stop video */ }

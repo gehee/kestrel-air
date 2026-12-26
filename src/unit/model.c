@@ -22,6 +22,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 // cam_imu: an IMU on the camera head (the Lite's ICM-40609-D, on SPI0 through the camera
 // cable). The Lite+'s camera head has a microphone in its place and no IMU anywhere
@@ -32,10 +33,31 @@ static const struct { int board_type, prj, cam_imu; const char *name; } models[]
 };
 static int cur;
 
+#ifdef KA_PLATFORM_AR9311
+// The Draco air unit is told apart from the P1 Air by its device tree: both
+// run the stock AR9311 radio image family, but the Draco's compatible is
+// hglrc,draco-pro-air and its stock power config tops out at 28 dBm (the air
+// unit's pwr_range is [25, 28]), so it gets its own name, bind-button and
+// LED names.
+static int draco_air;
+
+static void draco_air_detect(void) {
+    char buf[128];
+    FILE *f = fopen("/proc/device-tree/compatible", "r");
+    if (!f) return;
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    buf[n] = 0;
+    fclose(f);
+    draco_air = strstr(buf, "hglrc,draco-pro-air") != NULL;
+}
+#endif
+
 int model_init(const char *board_type_file) {
 #ifdef KA_PLATFORM_AR9311
     (void)board_type_file;
-    puts("model: BETAFPV P1 Air (AR9311)");
+    draco_air_detect();
+    puts(draco_air ? "model: HGLRC Draco A2 Pro Air (AR9311)"
+                   : "model: BETAFPV P1 Air (AR9311)");
     return 0;
 #endif
     int bt = env_int("KA_BOARD_TYPE", 0);
@@ -64,16 +86,35 @@ int model_init(const char *board_type_file) {
 }
 
 #ifdef KA_PLATFORM_AR9311
-// Zero denotes an unassigned stock protocol ID, not a HiSilicon board.
+// Zero denotes an unassigned stock protocol ID, not a HiSilicon board. The
+// Draco says 7 (a Lite+) in its camera settings' TLV 0x11 anyway: a ground's
+// TX power menu is keyed on this number, and 0 offers no rows at all (its
+// refit bails before counting the levels). 7 with the info's pwr400=1 picks
+// the ground's fullest list, which is exactly the one power_levels.h takes;
+// a ground that knows the Draco's model= string overrides it with its own.
 int model_radio_defaults(void) { return 0; }
 int model_board_type(void) { return 0; }
-int model_prj(void) { return 0; }
+int model_prj(void) { return draco_air ? 7 : 0; }
 int model_lite_plus(void) { return 0; }
 // Stock P1's radio config: pwr_range [5, 23], starting at 23 (200 mW); its
-// calibration rows stop changing above 26.
-int model_max_dbm(void) { return 23; }
+// calibration rows stop changing above 26. The Draco air's stock config
+// ranges [25, 28], closeloop, so its top is 28.
+int model_max_dbm(void) { return draco_air ? 28 : 23; }
 int model_cam_imu(void) { return 0; }
-const char *model_name(void) { return "BETAFPV P1 Air"; }
+const char *model_name(void) {
+    return draco_air ? "HGLRC Draco A2 Pro Air" : "BETAFPV P1 Air";
+}
+const char *model_bind_input(void) {
+    return draco_air ? "draco-air-bind" : "p1-air-bind";
+}
+const char *model_led_path(int red) {
+    if (draco_air) {
+        return red ? "/sys/class/leds/draco-air:status-0/brightness"
+                   : "/sys/class/leds/draco-air:status-1/brightness";
+    }
+    return red ? "/sys/class/leds/p1-air:status-0/brightness"
+               : "/sys/class/leds/p1-air:status-1/brightness";
+}
 #else
 int model_radio_defaults(void) { return 1; }
 int model_board_type(void) { return models[cur].board_type; }

@@ -110,7 +110,10 @@ static void send_version(void) {
         m[5] = hw_ver = hw;
         m[6] = RF_HW_VER;
         m[8] = 3;
-        m[9] = (uint8_t)a; m[11] = (uint8_t)b; m[13] = (uint8_t)c;
+        // One u16 LE per component: the image's year no longer fits a byte.
+        m[9] = (uint8_t)a; m[10] = (uint8_t)((unsigned)a >> 8);
+        m[11] = (uint8_t)b; m[12] = (uint8_t)((unsigned)b >> 8);
+        m[13] = (uint8_t)c; m[14] = (uint8_t)((unsigned)c >> 8);
         printf("ground: version %d.%d.%d, hardware %d mV (0x%x)\n", a, b, c, mv, hw);
         done = 1;
     }
@@ -310,6 +313,25 @@ static void send_chan_info(void) {
             memcpy(&p, r + 0x204 + i * 4, 4);
             for (int k = 0; k < work_n; k++)
                 if (work_list[k] == f) { e[n].mhz = (uint16_t)(f / 1000); e[n].pwr = (int16_t)p; n++; break; }
+        }
+        // The goggle's radio menu lists these pairs; fewer than two matches
+        // and it has nothing to offer. Say what was matched against what,
+        // when either count moves, to debug a menu that comes up empty.
+        static int last_log_n = -1, last_log_work = -1;
+        if (n != last_log_n || work_n != last_log_work) {
+            last_log_n = n;
+            last_log_work = work_n;
+            printf("chan info: %d radio channels, %d matched; work:", cnt, n);
+            for (int i = 0; i < work_n && i < 8; i++) printf(" %uk", work_list[i] / 1000);
+            printf("; radio:");
+            for (int i = 0; i < cnt && i < 8; i++) {
+                uint32_t f;
+                memcpy(&f, r + 4 + i * 4, 4);
+                printf(" %uk", f / 1000);
+            }
+            printf("; matched:");
+            for (int i = 0; i < n && i < 8; i++) printf(" %u:%d", e[i].mhz, e[i].pwr);
+            printf("\n");
         }
         // Sorted by power; up to ten: all, or the five lowest and five highest.
         // Fewer than two leaves stock's ten empty entries.
