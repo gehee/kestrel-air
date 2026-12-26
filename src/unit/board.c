@@ -21,6 +21,7 @@
 #include "video/video.h"
 #include "app/state.h"
 
+#include <sys/prctl.h>
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -56,6 +57,7 @@ void board_leds_boot(void) { led(0, 1); }
 
 // Timer 1, every 100 ms: the first matching state wins.
 static void *led_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-led");   // its name in top and /proc
     (void)arg;
     int T = 0, TG = 0, B = 0, P = 0;
     for (;;) {
@@ -158,6 +160,7 @@ static void upgrade_key_send(void) {
 static int key_read(int fd, char *c) { return platform_key_read(fd, c); }
 
 static void *key_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-key");   // its name in top and /proc
     (void)arg;
     char c;
     int fd = platform_key_open();
@@ -202,6 +205,7 @@ static void *key_thread(void *arg) {
 // ---- debug commands (UDP 4486) --------------------------------------------
 
 static void *dbg_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-dbg");   // its name in top and /proc
     (void)arg;
     int s = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in a;

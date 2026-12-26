@@ -62,8 +62,8 @@ static int venc_fd = -1;
 // GOP of a running channel silently turns intra refresh off.
 static const char *const tune_names[T_N] = { "ir", "ir_qp", "gop", "row_qp", "i_prop",
                                              "min_qp", "max_qp", "cu", "ir_mode", "roi",
-                                             "fgp", "thr", "scene", "irlog", "armed", "pwr", "pathb" };
-int tune[T_N] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+                                             "fgp", "thr", "scene", "irlog", "armed", "pwr", "pathb", "burst", "ahead", "sendrt" };
+int tune[T_N] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
 int video_tune_armed(void) { return tune[T_ARMED] == 1; }
 int video_tune_pwr(void) { return tune[T_PWR] >= 11 && tune[T_PWR] <= (model_gt_pro() ? 33 : 26) ? tune[T_PWR] : -1; }
 int video_tune_pathb(void) { return tune[T_PATHB] == 0 ? 0 : 1; }

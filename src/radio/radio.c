@@ -16,6 +16,7 @@
 #include "platform/platform.h"
 #include "kestrel_air.h"
 
+#include <sys/prctl.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/mman.h>
@@ -286,6 +287,7 @@ static void handle_event(int type, const uint8_t *d, uint32_t len) {
 }
 
 static void *event_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-revent");   // its name in top and /proc
     (void)arg;
     for (;;) {
         pthread_mutex_lock(&evq_mtx);
@@ -305,6 +307,7 @@ static void *event_thread(void *arg) {
 // wakes every 100 ms, so its "20 ms" timer and the 1 s delay both run on
 // 100 ms ticks - as here.
 static void *timer_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-rtimer");   // its name in top and /proc
     (void)arg;
     for (;;) {
         usleep(100000);

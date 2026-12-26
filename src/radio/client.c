@@ -8,6 +8,8 @@
 #include "radio/client.h"
 
 void bbc_bus_watchdog_start(void);   // below
+#include <dlfcn.h>
+#include <sys/prctl.h>
 #include <arlink.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -47,6 +49,7 @@ int bbc_hello(void) {
 
 // Incoming data, handed to the socket's callback as it comes.
 static void *reader(void *arg) {
+    prctl(PR_SET_NAME, "ka-bbread");   // its name in top and /proc
     bbc_sock *s = arg;
     static __thread uint8_t buf[16384];
     while (s->alive) {
@@ -110,6 +113,30 @@ int bbc_write(bbc_sock *s, const void *data, uint32_t len, int timeout_ms) {
     if (w > 0) {
         if (s->nlat < 1024) s->lat_us[s->nlat++] = (int)(mono_us() - t0);
         if ((uint32_t)w < len) s->partial++;
+    } else {
+        s->lost++;
+    }
+    pthread_mutex_unlock(&s->mtx);
+    return w > 0 ? w : -1;
+}
+
+int bbc_write_burst(bbc_sock *s, const void *data, uint32_t len, int ahead, int timeout_ms) {
+    // In ar_libre since 2026-12: an older library waits for the acknowledgements.
+    static int (*write_ahead)(int, const void *, uint32_t, int, uint32_t *);
+    static int looked;
+    if (!looked) {
+        write_ahead = (int (*)(int, const void *, uint32_t, int, uint32_t *))dlsym(RTLD_DEFAULT, "arlink_socket_write_ahead");
+        looked = 1;
+    }
+    if (!s->alive) return -1;
+    uint32_t short_before = 0;
+    const uint64_t t0 = mono_us();
+    const int w = ahead && write_ahead ? write_ahead(s->fd, data, len, timeout_ms, &short_before)
+                                       : arlink_socket_write_all(s->fd, data, len, timeout_ms);
+    pthread_mutex_lock(&s->mtx);
+    if (short_before) s->lost++;
+    if (w == (int)len) {
+        if (s->nlat < 1024) s->lat_us[s->nlat++] = (int)(mono_us() - t0);
     } else {
         s->lost++;
     }
@@ -210,6 +237,7 @@ static void radio_lost(const char *why) {
 }
 
 static void *bus_watchdog(void *arg) {
+    prctl(PR_SET_NAME, "ka-watch");   // its name in top and /proc
     (void)arg;
     int seen = 0;                       // the running chip's stats were read once
     unsigned long long uploads0 = 0, errors0 = 0, frames0 = 0;

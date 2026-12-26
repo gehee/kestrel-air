@@ -21,9 +21,14 @@
 #include "app/state.h"
 #include "radio/frameclock.h"
 #include "video/aptrack.h"
+#include "video/backlog.h"
 #include "radio/radio.h"
 #include "kestrel_air.h"
 
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <dirent.h>
+#include <sched.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -169,6 +174,7 @@ static void ap_track(int clock_ok) {
 }
 
 static void *read_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-read");   // its name in top and /proc
     (void)arg;
     static uint8_t stash[0x7d000];
     uint32_t stash_len = 0, p_bytes = 0;
@@ -414,7 +420,94 @@ static int stream_send(uint8_t *p, uint32_t n) {
     return (int)n;
 }
 
+// Stock's framing, on a packet about to go: the byte count since link-up, the
+// checksum, the trailer - and ours, how long it waited here, the last write's
+// time, the backlog. Returns its bytes on the radio.
+static uint32_t frame_packet(uint8_t *p, uint64_t t_got, uint64_t write_us, int depth) {
+    uint8_t *h = p + 4;
+    uint32_t len;
+    memcpy(&len, h + 4, 4);
+    if (lat_info()) {
+        uint64_t t_now = mono_us();
+        ka_put_t10(h + KA_H_T_QUEUE, t_now > t_got ? (t_now - t_got) / 10 : 0);
+        ka_put_t10(h + KA_H_T_WRITE, write_us / 10);
+        h[KA_H_DEPTH] = (uint8_t)(depth > 255 ? 255 : depth);
+    }
+    uint32_t total = len + 50 + EXT;
+    radio_total_video_send += total;
+    uint32_t t = radio_total_video_send;
+    uint8_t *e = p + HDR;
+    for (int o = 0; o < EXT; o += e[o]) {
+        if (e[o] == 0) {
+            e[o] = 6; e[o + 1] = KA_EXT_TOTAL;
+            memcpy(e + o + 2, &t, 4);
+            break;
+        }
+    }
+    p[0] = 0; p[1] = 0; p[2] = 0; p[3] = 1;
+    h[KA_H_MAGIC] = 0x80;
+    h[KA_H_SUM] = ka_hdr_sum(h);
+    uint8_t *tr = p + HDR + EXT + len;
+    tr[0] = 0xee; tr[1] = 0x29; tr[2] = 0x55; tr[3] = 0x9f;
+    return total;
+}
+
+// Ours: with an Open8030 radio, a slice's writes go back to back, and so do the
+// slices already waiting behind it, up to BBC_BURST bytes in all. One write at
+// a time, each waiting for its answer, takes the Ascent GT Pro 4W ~3.4 ms: ~19
+// Mbps at 100-120 fps, no more than the video itself, so any burst of it queued
+// here for tens of ms with the radio's blocks going out empty (2026-12-25). A
+// slice alone goes at once, as before. And none of them waits for the radio's
+// answers, which the next send collects: of a 12 KB slice's 4.0 ms, 1.6 were
+// the wait for them (the radio sends them one at a time, each read off it in
+// turn), long over before the next slice. burst=0 in /tmp/ka-tune: one at a
+// time (and always on the AR9311, whose tune values are all 0); ahead=0: back
+// to back, but waiting for the answers.
+#define BURST_N 16
+static int send_burst(void) { return tune[T_BURST] != 0 && video_window <= 1 && r_is_open8030(); }
+
+// A kernel thread's id by its name, 0 without one.
+static int kthread_id(const char *name) {
+    DIR *d = opendir("/proc");
+    if (!d) return 0;
+    int id = 0;
+    for (struct dirent *e; !id && (e = readdir(d)); ) {
+        const int pid = atoi(e->d_name);
+        if (pid <= 0) continue;
+        char path[40], comm[32] = "";
+        snprintf(path, sizeof(path), "/proc/%d/comm", pid);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        if (fgets(comm, sizeof(comm), f)) comm[strcspn(comm, "\n")] = 0;
+        fclose(f);
+        if (strcmp(comm, name) == 0) id = pid;
+    }
+    closedir(d);
+    return id;
+}
+
+// The sending thread, and the SDIO driver's reader of the radio's answers, at
+// the lowest real-time level. At normal priority a slice ready for the radio,
+// or the read that frees the bus for it, waited for a core behind the camera's
+// threads, about 1 ms at a time (GT Pro 1080p100, 2026-12-25: the worst wait
+// in the ring in 5 s 2.1-4.2 ms, with this 1.6-2.1). Both sleep until there is
+// something to hand over. Only these two: the kernel's shared workers at this
+// level made it worse. /tmp/ka-tune sendrt=0 puts both back.
+static void send_rt(int on) {
+    static int is = -1;
+    if (on == is) return;
+    is = on;
+    struct sched_param sp = { .sched_priority = on ? 1 : 0 };
+    const int policy = on ? SCHED_FIFO : SCHED_OTHER;
+    const int ours = syscall(SYS_sched_setscheduler, 0, policy, &sp);   // 0: this thread
+    const int reader = kthread_id("arlink-sdio-rx");
+    const int theirs = reader ? syscall(SYS_sched_setscheduler, reader, policy, &sp) : 0;
+    printf("video: sending thread %s%s%s\n", on ? "real-time" : "at normal priority",
+           reader ? ", the driver's reader with it" : "", ours || theirs ? " (refused)" : "");
+}
+
 static void *send_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-send");   // its name in top and /proc
     (void)arg;
     uint32_t last_check = 0;
     // Debug: KA_DUMP=file writes the first KA_DUMP_KB (default 8192) KiB of what goes on
@@ -425,27 +518,68 @@ static void *send_thread(void *arg) {
         dump_fd = open(env_str("KA_DUMP"), O_WRONLY | O_CREAT | O_TRUNC, 0644);
         dump_left = (uint32_t)env_int("KA_DUMP_KB", 8192) * 1024u;
     }
+    static uint8_t joined[BBC_BURST];        // several slices, one after the other
+    uint64_t last_write_us = 0;
     for (;;) {
         uint32_t n;
-        uint64_t t_got;
-        uint8_t *p = ring_get(&n, &t_got, 1000);
-        if (!p) continue;
-        uint8_t *h = p + 4;
-        uint32_t len;
-        memcpy(&len, h + 4, 4);
+        struct { uint8_t *p; uint32_t total; uint64_t t_got; } s[BURST_N];
+        s[0].p = ring_get(&n, &s[0].t_got, 1000);
+        if (!s[0].p) continue;
+        uint8_t *h = s[0].p + 4;
+        send_rt(tune[T_SENDRT] != 0);
 
-        // The radio's own backlog on port 3 trims the rate.
-        uint32_t now = raw_ms();
+        const int burst = send_burst(), depth = ring_count();
+        int k = 1;
+        uint32_t bytes = s[0].total = frame_packet(s[0].p, s[0].t_got, last_write_us, depth);
+        while (burst && k < BURST_N) {
+            s[k].p = ring_peek(k, &n, &s[k].t_got);
+            if (!s[k].p || bytes + n > sizeof(joined)) break;
+            bytes += s[k].total = frame_packet(s[k].p, s[k].t_got, last_write_us, depth - k);
+            k++;
+        }
+        uint8_t *out = s[0].p;
+        if (k > 1) {
+            uint32_t o = 0;
+            for (int i = 0; i < k; o += s[i++].total) memcpy(joined + o, s[i].p, s[i].total);
+            out = joined;
+        }
+        uint64_t t_start = mono_us();
+        int sent = burst ? (radio_connected() ? bbc_write_burst(&radio_video, out, bytes, tune[T_AHEAD] != 0, 1500) : -1)
+                 : video_window > 1 ? stream_send_async(out, bytes) : stream_send(out, bytes);
+        const uint64_t t_end = mono_us();
+        last_write_us = (t_end - t_start) / (uint64_t)k;
+        uint32_t end = 0;
+        for (int i = 0; i < k; i++) {
+            end += s[i].total;
+            const int ok = sent > 0 && end <= (uint32_t)sent;
+            if (!ok) shared.vsend_fail++;
+            h = s[i].p + 4;
+            const uint32_t len = s[i].total - 50 - EXT;
+            if (dump_fd >= 0 && ok && dump_left >= len) {
+                if (write(dump_fd, s[i].p + HDR + EXT, len) == (ssize_t)len) dump_left -= len;
+                else dump_left = 0;
+                if (!dump_left) { close(dump_fd); dump_fd = -1; puts("video: KA_DUMP full"); }
+            }
+            uint64_t pts;
+            memcpy(&pts, h + 18, 8);
+            tstat_add(pts, s[i].t_got, t_start, t_end, (h[KA_H_SLICE] & KA_SLICE_LAST) != 0);
+        }
+        const uint8_t last_flags = h[KA_H_SLICE], last_fps = h[KA_H_FPS];
+        ring_release_n(k);
+
+        // The radio's own backlog on port 3 trims the rate. Asked after the
+        // write (backlog.h), where stock asks before a picture's last slice:
+        // there the slice waited for the answer, about 1 ms, 20 times a second
+        // (GT Pro 1080p100, 2026-12-25).
+        const uint32_t now = raw_ms();
         if (cfg_get("video_strategy", 0) != 2 && radio_connected() && (fc_bitmap & 1) &&
-            now - last_check > 0x31 && (h[KA_H_SLICE] & (KA_SLICE_MORE | KA_SLICE_LAST)) != KA_SLICE_MORE) {
+            backlog_ask(now, last_check, last_flags, ring_count())) {
             last_check = now;
             int left = radio_ringbuf_left();
             if (left >= 0) {
+                if (sent > 0) left = backlog_before(left, (uint32_t)sent);
                 if (radio_relay_mode() && radio_relay_bb_left() > left) left = radio_relay_bb_left();
-                int tgt = radio_tgt_bitrate();
-                int lim = (int)((tgt / 8.0) * 1024.0 / 60.0);
-                if (radio_mcs() <= 0) lim = lim * 16 / 10;
-                else if (h[KA_H_FPS] <= 60) lim = lim * 15 / 10;
+                const int lim = backlog_limit(radio_tgt_bitrate(), radio_mcs(), last_fps);
                 if (left > lim) {
                     if (video_verbose) printf("video: bitrate down, radio queue limit %d, queued %d\n", lim, left);
                     set_venc_bitrate(0, (int)(venc_kbps * 0.8), 5);
@@ -453,47 +587,6 @@ static void *send_thread(void *arg) {
                 }
             }
         }
-
-        // Ours: how long this slice waited here, the last write's time, the backlog.
-        static uint64_t last_write_us;
-        if (lat_info()) {
-            uint64_t t_now = mono_us();
-            ka_put_t10(h + KA_H_T_QUEUE, t_now > t_got ? (t_now - t_got) / 10 : 0);
-            ka_put_t10(h + KA_H_T_WRITE, last_write_us / 10);
-            int depth = ring_count();
-            h[KA_H_DEPTH] = (uint8_t)(depth > 255 ? 255 : depth);
-        }
-
-        // Stock's framing: the byte count since link-up, the checksum, the trailer.
-        uint32_t total = len + 50 + EXT;
-        radio_total_video_send += total;
-        uint32_t t = radio_total_video_send;
-        uint8_t *e = p + HDR;
-        for (int o = 0; o < EXT; o += e[o]) {
-            if (e[o] == 0) {
-                e[o] = 6; e[o + 1] = KA_EXT_TOTAL;
-                memcpy(e + o + 2, &t, 4);
-                break;
-            }
-        }
-        p[0] = 0; p[1] = 0; p[2] = 0; p[3] = 1;
-        h[KA_H_MAGIC] = 0x80;
-        h[KA_H_SUM] = ka_hdr_sum(h);
-        uint8_t *tr = p + HDR + EXT + len;
-        tr[0] = 0xee; tr[1] = 0x29; tr[2] = 0x55; tr[3] = 0x9f;
-        uint64_t t_start = mono_us();
-        int sent = video_window > 1 ? stream_send_async(p, total) : stream_send(p, total);
-        last_write_us = mono_us() - t_start;
-        if (sent != (int)total) shared.vsend_fail++;
-        if (dump_fd >= 0 && sent == (int)total && dump_left >= len) {
-            if (write(dump_fd, p + HDR + EXT, len) == (ssize_t)len) dump_left -= len;
-            else dump_left = 0;
-            if (!dump_left) { close(dump_fd); dump_fd = -1; puts("video: KA_DUMP full"); }
-        }
-        uint64_t pts;
-        memcpy(&pts, h + 18, 8);
-        tstat_add(pts, t_got, t_start, mono_us(), (h[KA_H_SLICE] & KA_SLICE_LAST) != 0);
-        ring_release();
     }
     return NULL;
 }
@@ -504,6 +597,7 @@ static void *send_thread(void *arg) {
 // buffers (backends/ar9311/encoder.c), so only `busy` pauses it there - a full
 // encoder already holds every camera buffer and capture waits for one back.
 static void *drop_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-drop");   // its name in top and /proc
     (void)arg;
     for (;;) {
         while (!venc_running) usleep(10000);

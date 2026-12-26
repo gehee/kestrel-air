@@ -14,6 +14,7 @@
 #include "app/app.h"
 #include "app/state.h"
 
+#include <sys/prctl.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -125,6 +126,7 @@ static void on_rx(const uint8_t *d, uint32_t n, void *arg) {
 }
 
 static void *rx_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-gndrx");   // its name in top and /proc
     (void)arg;
     static uint8_t buf[0x1400];
     int have = 0;

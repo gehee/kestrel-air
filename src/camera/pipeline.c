@@ -17,6 +17,7 @@
 #include "camera/wiring.h"
 #include "platform/platform.h"
 
+#include <sys/prctl.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -317,6 +318,7 @@ static int vi_setup(void) {
 }
 
 static void *isp_run(void *arg) {
+    prctl(PR_SET_NAME, "ka-isp");   // its name in top and /proc
     (void)arg;
     ss_mpi_isp_run(VI_PIPE);   // returns only after ss_mpi_isp_exit()
     return NULL;

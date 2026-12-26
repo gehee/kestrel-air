@@ -42,7 +42,6 @@ typedef struct {
 } r_frame_info_t;
 int  r_frame_info(r_frame_info_t *out);
 // The radio runs Open8030 (the firmware start.sh had arlink load).
-int  r_is_open8030(void);
 int  r_dispatch(uint8_t cmd, const uint8_t *args, int nargs);
 void r_set_rf_path_b(int enable);
 void r_set_adc_meas(int chn, uint32_t period_ms);

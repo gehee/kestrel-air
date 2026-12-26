@@ -28,12 +28,21 @@
 //
 // An Open8030 radio says its own clock at its latest frame interrupt (IRQ 5,
 // request 0x0c5a0035) - its 40 MHz timer, which its frame stamps give the
-// ground's radio too. Each step reads it: when that IRQ 5 was on our clock (to
-// the request's round trip) only says which of our edges it is; the edge,
-// followed to some 10 us, gets the radio's clock. Nothing counted, from the ms
-// readings or carried: the ground reads the same clock off the same frames.
+// ground's radio too - and the frame and its edges are followed from those
+// replies alone (radio/info_clock.h, info_track() below): 16 requests a second
+// and none of the state's 300, each of which is a request on the bus the video
+// goes over. With 300 an Ascent GT Pro 4W at 1080p100 missed 2.2% of its
+// pictures, with none 0.7%; and once its video writes stopped waiting for their
+// answers, the state's answers came too late to find the edge at all - the
+// frame was lost eight times in two minutes, each search a second and a half
+// of reads as fast as the radio answers (2026-12-25). Nothing counted, from the
+// ms readings or carried: the ground reads the same clock off the same frames.
+// KA_FRAMECLOCK=state: the state's reads on Open8030 too, each step stamped by
+// one frame-info reply, as before; and so when the radio does not answer the
+// request.
 #include "radio/frameclock.h"
 #include "radio/frame_edge.h"
+#include "radio/info_clock.h"
 #include "radio/radio.h"
 #include "radio/internal.h"
 #include "ground/ground.h"
@@ -41,6 +50,7 @@
 #include "kestrel_air.h"
 #include "app/settings.h"
 
+#include <sys/prctl.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -115,7 +125,99 @@ static void send_frame(double Tt, double phi, unsigned gen) {
     ground_send(m, sizeof(m));
 }
 
+// Open8030: the clock from the radio's frame info alone. Returns when the
+// radio stops answering the request (the state's reads take over).
+#define INFO_EVERY_US 60000  // a read
+#define INFO_GIVE_UP  5000000 // without an answer
+static void info_track(unsigned *gen_io, FILE *trace) {
+    ic_clock c;
+    ic_init(&c);
+    unsigned gen = *gen_io;
+    // The clock as last published, to tell a new one from the same one placed again.
+    int pub = 0;
+    double pE = 0, pTm = 0, pTt = 0, pv = 0;
+    uint64_t ap64 = 0, failing_since = 0, last_msg = 0, last_log = mono_us(), next_step = 0;
+    int ap_known = 0;
+    unsigned reads = 0, steps = 0, held = 0;
+    for (;;) {
+        if (__atomic_exchange_n(&reframe_req, 0, __ATOMIC_ACQ_REL) && c.have) {
+            // Its length is in every reply; its edges are placed again in half a second.
+            printf("frameclock: the radio's frame may have changed, placing it again\n");
+            ic_drop(&c);
+        }
+        usleep(INFO_EVERY_US);
+        r_frame_info_t si;
+        const uint64_t r0 = mono_us();
+        const int rc = r_frame_info(&si);
+        const uint64_t r1 = mono_us();
+        if (rc != 0 || !(si.flags & 2) || !si.frame_ticks || !si.since_us) {
+            if (trace) fprintf(trace, "%llu %u fail %d\n", (unsigned long long)r0, (unsigned)(r1 - r0), rc);
+            if (!failing_since) failing_since = r0;
+            if (r1 - failing_since > INFO_GIVE_UP) {
+                printf("frameclock: no frame info from the radio for %d s: its frame from its state instead\n", INFO_GIVE_UP / 1000000);
+                *gen_io = gen;
+                return;
+            }
+            continue;
+        }
+        failing_since = 0;
+        reads++;
+        // 32 bits of us (71.6 min), unwrapped.
+        if (!ap_known) ap64 = si.ap_us_lo;
+        else ap64 += (uint64_t)(int64_t)(int32_t)(si.ap_us_lo - (uint32_t)ap64);
+        ap_known = 1;
+        const int placed = ic_add(&c, (double)r0, (double)si.since_us, (double)ap64, si.frame_ticks * FE_TICK_US);
+        if (trace)
+            fprintf(trace, "%llu %u %u %.1f %u %u %u %u %d %u\n", (unsigned long long)r0, (unsigned)(r1 - r0), si.since_us,
+                    c.have ? (double)r0 - (double)si.since_us + IC_REQ_US - IC_IRQ_US - (c.E + ((double)ap64 - c.vE) * (c.Tm / c.Tt)) : 0.0,
+                    si.ap_us_lo, si.frames, si.taken, si.rejected, si.residual_us, si.flags);
+        if (placed) {
+            // The same clock as before (the radio's runs on through a new
+            // link or width), unless it reads otherwise at this edge.
+            const int same = pub && fabs(pTt - c.Tt) < 0.5 && fabs(pv + (c.E - pE) * (pTt / pTm) - c.vE) < STAMP_AGREE_US;
+            if (!same) gen++;
+            printf("frameclock: the radio's frame %.2f us and clock from its frame interrupts%s\n", c.Tt,
+                   same ? " (the clock as before)" : "");
+            last_msg = 0;
+            next_step = r0 + UPDATE_US;
+            continue;
+        }
+        if (!c.have || r1 < next_step) continue;
+        next_step = r1 + UPDATE_US;
+        const int st = ic_step(&c, (double)r1);
+        if (st < 0) {
+            printf("frameclock: lost the frame, placing it again\n");
+            if (pub) hold(pE + HOLD_US);
+            continue;
+        }
+        // A step no read got near the edge: the clock runs on as it was.
+        if (st > 0) {
+            held++;
+            if (c.wrong) continue;
+        } else {
+            steps++;
+        }
+        const double phi = fmod(c.vE, c.Tt);
+        const int64_t m = llround((c.vE - phi) / c.Tt);
+        publish(1, c.E, c.Tm, c.Tt, phi, m, gen, (double)r1 + 3e6);
+        pub = 1; pE = c.E; pTm = c.Tm; pTt = c.Tt; pv = c.vE;
+        // Always: the ground's latency figures (and the screen lock's
+        // captures) are on the radio clock through it.
+        if (r1 - last_msg >= 1000000) {
+            send_frame(c.Tt, phi, gen);
+            last_msg = r1;
+        }
+        if (r1 - last_log >= 30000000) {
+            printf("frameclock: frame %.3f us of ours, edge %+.1f us, on the radio's frame interrupts alone: %u reads, %u steps, %u without a read near the edge\n",
+                   c.Tm, c.s, reads, steps, held);
+            reads = steps = held = 0;
+            last_log = r1;
+        }
+    }
+}
+
 static void *fc_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-fclock");   // its name in top and /proc
     (void)arg;
     enum { MAXR = 8192 };
     static fe_read buf[MAXR];
@@ -149,6 +251,10 @@ static void *fc_thread(void *arg) {
     uint64_t s64 = 0, info_quiet_until = 0;
     int s_known = 0;
     double g_avg = 0;
+    {
+        const char *how = env_str("KA_FRAMECLOCK");
+        if (o8030 && !(how && strcmp(how, "state") == 0)) info_track(&gen, trace);
+    }
     srand((unsigned)mono_us());
     struct timespec res;
     const int coarse_timer = clock_getres(CLOCK_MONOTONIC, &res) != 0 || res.tv_sec || res.tv_nsec > 100000;

@@ -19,6 +19,7 @@
 #include "unit/board.h"
 #include "unit/fcpoll.h"
 
+#include <sys/prctl.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/serial.h>
@@ -56,6 +57,7 @@ static void ring_put(const uint8_t *p, uint32_t n) {
 
 // Every 10 ms: whatever is queued (at least 4 bytes), 172 bytes a message.
 static void *fwd_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-fcfwd");   // its name in top and /proc
     (void)arg;
     uint8_t m[1 + 172];
     m[0] = 0x02;
@@ -160,6 +162,7 @@ static void on_response(int cmd, const uint8_t *pl, int n, const uint8_t *raw, u
 
 // The stock byte parser: MSP v1 ($M), v2 ($X) and v2 inside v1 (cmd 255).
 static void *rx_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-fcrx");   // its name in top and /proc
     (void)arg;
     static uint8_t raw[1024], pl[192];
     uint8_t hdr[8], chunk[256], x = 0, crc = 0;
@@ -238,6 +241,7 @@ int fc_imu;
 int fc_imu_hz = FCPOLL_FC_IMU_HZ;
 
 static void *poll_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-fcpoll");   // its name in top and /proc
     (void)arg;
     fcpoll_t poll;
     fcpoll_init(&poll, fc_imu ? fc_imu_hz : 0);

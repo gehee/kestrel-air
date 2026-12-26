@@ -30,6 +30,7 @@
 #include "common/clock.h"
 #include "radio/radio.h"
 
+#include <sys/prctl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -108,6 +109,7 @@ static void nominal_now(int yes) {
 }
 
 static void *control_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-camlock");   // its name in top and /proc
     (void)arg;
     double applied = nominal_fps, logged_err = 0;
     camlock_state st = { 0 };

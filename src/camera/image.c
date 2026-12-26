@@ -11,6 +11,7 @@
 
 #include "camera/image.h"
 
+#include <sys/prctl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -490,6 +491,7 @@ void image_get_info(image_isp_info *i) {
 // Every 100 ms: switch gain level on ISO, with hysteresis; reload the bin
 // on a switch or a scene change, and re-apply the settings after a load.
 static void *isp_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-image");   // its name in top and /proc
     (void)arg;
     static const int thr[4][2] = { { 8, 12 }, { 8, 36 }, { 24, 64 }, { 48, 64 } };
     static ot_isp_exp_info exp;

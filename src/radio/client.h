@@ -51,6 +51,16 @@ void bbc_set_rx(bbc_sock *s, bbc_rx_cb rx, void *rx_arg);
 // radio took, or -1 on a timeout or a dead connection.
 int bbc_write(bbc_sock *s, const void *data, uint32_t len, int timeout_ms);
 
+// All of data (up to BBC_BURST bytes) in writes sent back to back. Only for a
+// radio that queues that many (Open8030's air unit: five writes; the stock
+// firmware one). With `ahead`, and an ar_libre that can, it does not wait for
+// their acknowledgements either: the socket's next write collects them (waiting
+// for them first, if they have not come), and a write the radio then turns out
+// to have refused is counted as lost. Returns the bytes handed over, or -1.
+#define BBC_WRITE_MAX 10213                  // data bytes in one write (ar_libre)
+#define BBC_BURST     (4 * BBC_WRITE_MAX)
+int bbc_write_burst(bbc_sock *s, const void *data, uint32_t len, int ahead, int timeout_ms);
+
 // The ioctl session: one connection of its own for every get (0x01xxxxxx)
 // and set (0x02xxxxxx) request, as stock keeps it. bbc_ioctl returns the
 // reply's status (>= 0) or -1 on a timeout or a dead connection; the reply

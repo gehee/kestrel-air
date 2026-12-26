@@ -54,6 +54,7 @@ extern volatile int radio_init_failed;   // the radio did not start (LED pattern
 
 // Ground commands that reach the radio.
 int  radio_set_freq(int is_hop, uint32_t freq_khz);
+int  r_is_open8030(void);     // the radio runs Open8030 (arlink.ko's fw_name)
 void radio_set_gnd_work_list(const uint32_t *freqs, int n);
 void radio_set_mcs_policy(void);           // after video_strategy changes
 void radio_set_uart_mode(int mode);        // ground msg 0x29

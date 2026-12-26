@@ -152,6 +152,7 @@ timing, from bytes the stock app always sends as zero:
 | `KA_LD_LINES` | VPSS hands the encoder lines in steps of this many | `64`, `128` with intra refresh (32 is 0.3 ms faster but sometimes halves the frame rate) |
 | `KA_LATINFO` | `0` leaves header bytes 2, 10, 11, 26..29, 33, 35..41 as the stock app sends them | `1` |
 | `KA_SLICE_COUNT` | slices a picture; the CTU rows each follow from the height | `2` above 60 fps, `4` at 60 and below |
+| `KA_FRAMECLOCK` | `state`: on an Open8030 radio too, the radio's frame from reads of its TDD state (300 requests a second) instead of from its frame info (16) | frame info on Open8030 |
 | `KA_STRATEGY` | the video strategy, whatever the ground's settings say (0 low delay, 2 wing) | the ground's |
 | `KA_DUMP`, `KA_DUMP_KB` | write the first `KA_DUMP_KB` KiB sent to a file, as an Annex-B stream | off, `8192` |
 | `KA_CAMTEST` | camera test: without a radio, 5 s of video to this file (Annex-B), then exit | off |
@@ -168,7 +169,10 @@ boot) and kestrel-air applies the file within half a second, logging `video: tun
 6), `i_prop` (`max_i_proportion`, 3), `min_qp`, `max_qp`, `cu` (1 stock's CU costs, 0
 the encoder's own), `roi` (poor-link side regions: 0 never, 1 stock's QP 51, 2 QP +6),
 `fgp` (foreground protection 0/1), `thr` (rc texture thresholds: 0 ours, 1 the SDK's),
-`scene` (0..3, 1), `irlog` (1: intra area per picture and the slices' bytes once a second). A name left out
+`scene` (0..3, 1), `irlog` (1: intra area per picture and the slices' bytes once a second), `burst` (0: one
+radio write at a time, as with a stock radio), `ahead` (0: a send waits for the radio's
+answers), `sendrt` (0: the sending thread and the SDIO driver's reader at normal
+priority, not real-time). A name left out
 goes back to its default. `ir`, `ir_qp`, `gop` and `ir_mode` recreate the encoder
 channel (a keyframe): a GOP changed on a running channel turns intra refresh off.
 The VPSS step stays what the unit booted with (128 lines with intra refresh, 64

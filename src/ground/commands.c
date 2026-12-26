@@ -2,6 +2,7 @@
 // pairing, the radio's channels, bandwidth and caps.
 #include "ground/internal.h"
 
+#include <sys/prctl.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -58,6 +59,7 @@ static int power_ok(int mw) {
 
 // Apply what INIT_CFG changed.
 static void *apply_thread(void *arg) {
+    prctl(PR_SET_NAME, "ka-apply");   // its name in top and /proc
     uint8_t *s = arg;
     uint16_t w0, h0, w1, h1;
     memcpy(&w0, s + 0x11, 2); memcpy(&h0, s + 0x13, 2);
