@@ -47,6 +47,7 @@ int  r_dispatch(uint8_t cmd, const uint8_t *args, int nargs);
 void r_set_rf_path_b(int enable);
 void r_set_adc_meas(int chn, uint32_t period_ms);
 void r_set_fem(int on);                     // the Lite+'s high-power front end
+void r_ext_pa_bypass(int on);               // the GT Pro's external amplifier
 int  r_get_adc(int chn);
 
 void *r_adc_thread(void *arg);               // adc.c

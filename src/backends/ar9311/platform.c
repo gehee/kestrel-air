@@ -140,6 +140,7 @@ int platform_supply_mv(void) {
     long mv;
     return ar9311_hwmon("in0_input", &mv) ? (int)mv : -1;
 }
+void platform_radio_supply_off(void) {}   // not switched on this board
 // Linux owns GPIO polarity and debounce; never rely on event numbering.
 int platform_key_open(void) {
     DIR *d = opendir("/dev/input");

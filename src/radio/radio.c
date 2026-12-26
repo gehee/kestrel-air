@@ -118,7 +118,11 @@ void r_set_rf_path_b(int enable) {
     if (!platform_radio_board_controls()) return;
     // Stock sends 256 bytes from a 17-byte buffer; the rest is heap
     // leftovers there, zeros here.
-    uint8_t a[3] = { 0x01, 0x03, (uint8_t)enable };
+    // The second byte is the directions, 1 send, 2 receive: both, but on the
+    // GT Pro sending alone. Its second antenna is a whole path: stock's radio
+    // firmware does not combine it again once its receiver has been off, so
+    // the uplink would stay on one antenna from the first standby on.
+    uint8_t a[3] = { 0x01, model_gt_pro() ? 0x01 : 0x03, (uint8_t)enable };
     r_dispatch(0xcb, a, 3);
 }
 
@@ -128,6 +132,13 @@ void r_set_fem(int on) {
     uint8_t a[3] = { 0x83, 0x50, (uint8_t)(on ? 2 : 0) };
     if (r_dispatch(0x0e, a, 3)) printf("radio: set fem ctrl to %d failed\n", on);
     else printf("radio: set fem ctrl to %d\n", on);
+}
+
+// The GT Pro's external amplifier bypassed (1) or in the path (0): stock's
+// PRJ_CMD_SET_EXT_PA.
+void r_ext_pa_bypass(int on) {
+    uint8_t a[1] = { (uint8_t)on };
+    printf("radio: external amplifier %s%s\n", on ? "bypassed" : "in the path", r_dispatch(0x0f, a, 1) ? ": failed" : "");
 }
 
 void r_set_adc_meas(int chn, uint32_t period_ms) {
@@ -539,9 +550,15 @@ int radio_start(const radio_hooks *hk) {
     if (bbc_open(&radio_video, 0, 3, 5, 0x800, NULL, NULL)) return -1;
     if (bbc_open(&radio_ctrl, 0, 2, 2, 0x800, NULL, NULL)) return -1;
 
-    r_set_rf_path_b(0);
-    r_set_adc_meas(3, 200);
-    r_adc_state = 1;
+    if (model_gt_pro()) {
+        // Its supply is on the SoC's ADC (platform_supply_mv). The amplifier in,
+        // before any power is set for it (radio/power.c).
+        r_ext_pa_bypass(0);
+    } else {
+        r_set_rf_path_b(0);
+        r_set_adc_meas(3, 200);
+        r_adc_state = 1;
+    }
     if (model_lite_plus()) r_set_fem(0);
 
     // Retransmission events: window 10, stock's defaults.
@@ -581,7 +598,7 @@ int radio_start(const radio_hooks *hk) {
     }
     if (have_peer || model_radio_defaults()) r_set(0x0004, cand, sizeof(cand));
 
-    if (model_radio_defaults()) {
+    if (model_radio_defaults() && !model_gt_pro()) {   // stock sends the GT Pro none
     int off[4] = { 0, 0, 0, 0 };
     if (cfg_json_ints("/usrdata/mp_cfg.json", "bb_power_offset", off, 4) < 2)
         cfg_json_ints("/factory/user_cfg.json", "bb_power_offset", off, 4);

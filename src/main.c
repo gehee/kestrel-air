@@ -8,6 +8,7 @@
 #include "imu/imu.h"
 #include "app/app.h"
 #include "unit/fc.h"
+#include "unit/model.h"
 #include "app/thermal.h"
 #include "platform/platform.h"
 
@@ -42,6 +43,8 @@ static void usage(void) {
     "    --bb-verbose              - Per-stage timing and radio events in the log\n"
     "    --thermal-wait C          - Only wait for the SoC to be below C (heat protection's\n"
     "                                radio stage, from the launcher), then exit 0; reboot at 110 C\n"
+    "    --supply-mv               - Print the supply voltage, mV, and exit (GT Pro 4W; for the\n"
+    "                                launcher: 6000 or less is no supply for its radio)\n"
     "    --help                    - This text\n"
     "\n"
     "  Picture size, frame rate and camera angle come from the unit's own\n"
@@ -118,6 +121,11 @@ int main(int argc, char *argv[]) {
       fc_imu_hz = hz < 1 ? 1 : hz > 100 ? 100 : hz;
     } else if (!strcmp(a, "--thermal-wait")) {
       return thermal_wait(atoi(v));
+    } else if (!strcmp(a, "--supply-mv")) {
+      if (model_init(BOARD_TYPE_FILE)) return 2;
+      const int mv = platform_supply_mv();
+      printf("supply_mv=%d\n", mv);
+      return mv < 0;
     } else if (!strcmp(a, "--bb-verbose")) {
       video_verbose = 1;
     } else if (!strcmp(a, "--help") || !strcmp(a, "-h")) {

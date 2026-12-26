@@ -30,10 +30,13 @@
 #include "common/clock.h"
 #include "app/settings.h"
 #include "video/video.h"
+#include "unit/model.h"
 
 
-// The sensor: Ascents ship with either of two, both 1920x1080 on I2C 0x36
-// with 16-bit register addresses. The capture is the full 1080p but at 120
+// The sensor: the Ascent Lites ship with either of two, both 1920x1080 on I2C
+// 0x36 with 16-bit register addresses, on two MIPI lanes; the GT Pro 4W with a
+// PS5280, 1080p at 60 fps and no more, on all four. A board is only asked for
+// its own. The capture is the full 1080p but at 120
 // fps (864p120: a window of each, see camera_has_864p120) and 144 (864p144:
 // the OS02K10's 1536x864 window, camera_has_864p144); VPSS scales to the
 // encoded size. They are told apart as the stock app
@@ -48,11 +51,21 @@ typedef struct {
     int bayer_follows_angle;      // the ISP's bayer order turns with the orientation
     int win120_w, win120_h;       // ours: its window at 120 fps (864p120)
     int win144_w, win144_h;       // ours: its window at 144 fps (864p144; 0: none)
+    int gt_pro;                   // the GT Pro 4W's camera; else the Lites'
+    int addr, reg8;               // I2C address; 8-bit registers behind a bank select
+    int dev;                      // MIPI combo device and VI device
+    int hs_mode;                  // the MIPI lanes: 0 all four on device 0, 1 split 2+2
+    short lanes[MIPI_LANE_NUM];
 } camera_sensor;
 static const camera_sensor sensors[] = {
-    { "cv2004",  "libsns_cv2004.so",  "g_sns_cv2004_obj",  2004, 0x3002, { 0x04, 0x20 }, 1, 1, 1, 1536, 864, 0, 0 },
+    { "cv2004",  "libsns_cv2004.so",  "g_sns_cv2004_obj",  2004, 0x3002, { 0x04, 0x20 }, 1, 1, 1, 1536, 864, 0, 0,
+      0, 0x36, 0, 1, 1, { 1, 3, -1, -1 } },
     // Stock leaves the ISP's order at BGGR at both orientations.
-    { "os02k10", "libsns_os02k10.so", "g_sns_os02k10_obj", 1480, 0x300a, { 0x53, 0x02 }, 7, 0, 0, 1856, 1044, 1536, 864 },
+    { "os02k10", "libsns_os02k10.so", "g_sns_os02k10_obj", 1480, 0x300a, { 0x53, 0x02 }, 7, 0, 0, 1856, 1044, 1536, 864,
+      0, 0x36, 0, 1, 1, { 1, 3, -1, -1 } },
+    // BGGR at both orientations. The ID is bank 0's.
+    { "ps5280",  "libsns_ps5280.so",  "g_sns_ps5280_obj",  5280, 0x00,   { 0x52, 0x80 }, 2, 0, 0, 0, 0, 0, 0,
+      1, 0x48, 1, 0, 0, { 0, 2, 1, 3 } },
 };
 static const camera_sensor *sns = &sensors[0];
 #define OS02K10    (&sensors[1])
@@ -60,7 +73,7 @@ const char *camera_sensor_name(void) { return sns->name; }
 int camera_sensor_type(void) { return sns->type; }
 int camera_sensor_angle_tuning(void) { return sns->angle_tuning; }
 #define SNS_I2C    0
-#define SNS_ADDR   0x36
+#define PS5280     (&sensors[2])
 // Ours: the sensor's output - its whole 1920x1080, or at 120 or 144 fps its
 // driver's window (camera_has_864p120, camera_has_864p144) - or the middle of
 // it the MIPI receiver keeps of the sensor's sns_w x sns_h (window_4x3).
@@ -69,18 +82,14 @@ static int sns_w = 1920, sns_h = 1080;
 #define CAP_W      cap_w
 #define CAP_H      cap_h
 
-#define MIPI_DEV   1          // combo device 1: the 2+2 split's port 1, lanes {1,3}
-#define VI_DEV     1
+#define MIPI_DEV   ((combo_dev_t)sns->dev)   // the Lites: combo device 1, the 2+2 split's port 1, lanes {1,3}
+#define VI_DEV     (sns->dev)
 #define VI_PIPE    0
 #define VI_CHN     0
 #define VPSS_GRP   0
 #define VPSS_CHN   0
 // Stock encodes the live view on channel 1. Channel 0 is left alone.
 #define VENC_CHN   1
-
-#ifndef LANE_DIVIDE_MODE_1    // missing from the SDK's mipi header, present in the kernel's
-#define LANE_DIVIDE_MODE_1 ((lane_divide_mode_t)1)
-#endif
 
 #define CHECK(expr) do { \
         td_s32 _r = (expr); \
@@ -170,7 +179,7 @@ static int mipi_setup(void) {
     combo_dev_t dev = MIPI_DEV, clk_dev = 0;
     sns_clk_source_t sns_clk = 0;
     sns_rst_source_t sns_rst = 0;
-    lane_divide_mode_t hs = LANE_DIVIDE_MODE_1;
+    lane_divide_mode_t hs = (lane_divide_mode_t)sns->hs_mode;
     ext_data_type_t ext;
     int fd, ok = 1;
 
@@ -185,7 +194,7 @@ static int mipi_setup(void) {
     attr.mipi_attr.input_data_type = DATA_TYPE_RAW_10BIT;
     attr.mipi_attr.wdr_mode = OT_MIPI_WDR_MODE_NONE;
     for (int i = 0; i < MIPI_LANE_NUM; i++)
-        attr.mipi_attr.lane_id[i] = (i < 2) ? (short)(1 + i * 2) : (short)-1;
+        attr.mipi_attr.lane_id[i] = sns->lanes[i];
     memset(&ext, 0, sizeof(ext));
     ext.devno = dev;
     ext.num = 3;
@@ -306,9 +315,10 @@ static void *isp_run(void *arg) {
 // The sensor, found the way the stock app does: each candidate's two ID
 // registers, in order. A unit with neither is not supported: the camera does
 // not start on it.
-static int sensor_read(int fd, unsigned reg) {
+static int sensor_read(int fd, const camera_sensor *c, unsigned reg) {
     unsigned char a[2] = { reg >> 8, reg & 0xff }, v = 0;
-    if (write(fd, a, 2) != 2 || read(fd, &v, 1) != 1) return -1;
+    const int n = c->reg8 ? 1 : 2;
+    if (write(fd, a + 2 - n, (size_t)n) != n || read(fd, &v, 1) != 1) return -1;
     return v;
 }
 
@@ -318,25 +328,26 @@ static int sensor_detect(void) {
 
     snprintf(dev, sizeof(dev), "/dev/i2c-%d", SNS_I2C);
     if ((fd = open(dev, O_RDWR)) < 0) return 1;
-    if (ioctl(fd, 0x0706 /* I2C_SLAVE_FORCE */, SNS_ADDR) == 0) {
-        for (unsigned i = 0; i < sizeof(sensors) / sizeof(sensors[0]); i++) {
-            const camera_sensor *c = &sensors[i];
-            id0 = sensor_read(fd, c->id_reg);
-            id1 = sensor_read(fd, c->id_reg + 1);
-            printf("camera: sensor id 0x%x/%x = %02x %02x: %s\n", c->id_reg, c->id_reg + 1,
-                   id0 & 0xff, id1 & 0xff, (id0 == c->id_val[0] && id1 == c->id_val[1]) ? c->name : "not it");
-            if (id0 == c->id_val[0] && id1 == c->id_val[1]) {
-                sns = c;
-                close(fd);
-                return 1;
-            }
+    for (unsigned i = 0; i < sizeof(sensors) / sizeof(sensors[0]); i++) {
+        const camera_sensor *c = &sensors[i];
+        if (c->gt_pro != model_gt_pro() || ioctl(fd, 0x0706 /* I2C_SLAVE_FORCE */, c->addr) != 0) continue;
+        if (c->reg8) {       // to the ID's bank: it is left in another one while it runs
+            static const unsigned char bank0[2] = { 0xef, 0 };
+            if (write(fd, bank0, 2) != 2) { /* the ID read says so */ }
         }
-        fprintf(stderr, "camera: an image sensor kestrel-air does not know\n");
-        close(fd);
-        return 0;
+        id0 = sensor_read(fd, c, c->id_reg);
+        id1 = sensor_read(fd, c, c->id_reg + 1);
+        printf("camera: sensor id 0x%x/%x = %02x %02x: %s\n", c->id_reg, c->id_reg + 1,
+               id0 & 0xff, id1 & 0xff, (id0 == c->id_val[0] && id1 == c->id_val[1]) ? c->name : "not it");
+        if (id0 == c->id_val[0] && id1 == c->id_val[1]) {
+            sns = c;
+            close(fd);
+            return 1;
+        }
     }
+    fprintf(stderr, "camera: an image sensor kestrel-air does not know\n");
     close(fd);
-    return 1;
+    return 0;
 }
 
 void camera_capture_size(int *w, int *h) { *w = cap_w; *h = cap_h; }
@@ -351,6 +362,8 @@ uint32_t camera_readout_us(void) {
     double row_us;
     if (sns == &sensors[0]) {
         row_us = 8.8889;
+    } else if (sns == PS5280) {
+        row_us = 1e6 / 60 / 1124;      // its frame at 60 fps is 1124 lines, at 50 1349: the same line
     } else {
         row_us = (fps == 144 || fps == 120 ? 805.0 : 831.0) / 108.3;   // its window modes' line
     }
@@ -365,6 +378,7 @@ uint32_t camera_readout_us(void) {
 // os02k10_120fps); the sensor is the one found last (camera_sensor_probe finds
 // it before the first pipeline).
 int camera_has_864p120(void) {
+    if (!sns->win120_w) return 0;
     static const char *const mark[] = { "cv2004_864p120", "os02k10_120fps" };
     static int known[] = { -1, -1 };
     const int i = (int)(sns - sensors);
@@ -385,7 +399,7 @@ int camera_has_864p120(void) {
 // smaller sizes from those.
 // The first of each list is what a size it has not runs as (aspect_pick).
 const char *camera_modes_4x3(void) {
-    static const char *known[] = { NULL, NULL };
+    static const char *known[] = { NULL, NULL, NULL };
     static char m[160];
     const int i = (int)(sns - sensors);
     if (!known[i]) {
@@ -398,6 +412,8 @@ const char *camera_modes_4x3(void) {
                          aspect_has(has, 1408, 1056, 50) ? ",1408x1056@50,960x720@50" : "");
             known[i] = m;
             if (h) dlclose(h);
+        } else if (sns == PS5280) {     // the middle of its two whole pictures
+            known[i] = "1408x1056@60,960x720@60,1408x1056@50,960x720@50";
         } else {
             snprintf(m, sizeof(m), "1408x1056@100%s,960x720@100,1408x1056@60,960x720@60,1408x1056@50,960x720@50",
                      camera_has_864p120() ? ",1152x864@120" : "");
@@ -445,6 +461,7 @@ int camera_mode_fov(int w, int h, int fps) {
 }
 
 int camera_has_864p144(void) {
+    if (!sns->win120_w) return 0;
     static int known[] = { -1, -1 };
     const int i = (int)(sns - sensors);
     if (known[i] < 0) {
@@ -478,9 +495,10 @@ int camera_has_50fps(void) { return 1; }
 // known (864p120). Its clock and reset first, as stock does and as
 // mipi_setup does again later. 0: a sensor kestrel-air does not know.
 int camera_sensor_probe(void) {
+    if (model_gt_pro()) sns = PS5280;   // also when it does not answer: its lanes and modes
     int fd = open("/dev/ot_mipi_rx", O_RDWR);
     if (fd >= 0) {
-        lane_divide_mode_t hs = LANE_DIVIDE_MODE_1;
+        lane_divide_mode_t hs = (lane_divide_mode_t)sns->hs_mode;
         sns_clk_source_t clk = 0;
         sns_rst_source_t rst = 0;
         if (ioctl(fd, OT_MIPI_SET_HS_MODE, &hs) || ioctl(fd, OT_MIPI_ENABLE_SENSOR_CLOCK, &clk) ||

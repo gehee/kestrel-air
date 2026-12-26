@@ -11,3 +11,4 @@ stubs/out/
 .build/
 
 .local/
+tests/run.dSYM/

@@ -2,8 +2,12 @@
 #include "app/settings.h"
 #include "camera/pipeline.h"
 #include "camera/aspect.h"
+#include "camera/format60.h"
+#include "radio/supply.h"
+#include "unit/model.h"
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -15,8 +19,9 @@ void platform_sensor_boot(void) {
     if (fd >= 0) {
         volatile uint32_t *r = mmap(NULL, 0x10000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0x11010000);
         if (r != MAP_FAILED) {
-            uint32_t v = r[0x8440 / 4];
-            if (((v >> 12) & 0xf) != 4) r[0x8440 / 4] = (v & ~0xf000u) | 0x4000;
+            // The sensor's clock: 24 MHz (4), the GT Pro's PS5280 27 (10).
+            const uint32_t v = r[0x8440 / 4], sel = model_gt_pro() ? 10 : 4;
+            if (((v >> 12) & 0xf) != sel) r[0x8440 / 4] = (v & ~0xf000u) | sel << 12;
             munmap((void *)r, 0x10000);
         }
         close(fd);
@@ -34,6 +39,7 @@ void platform_record_init(void) {
 void platform_format(int *w, int *h, int *fps) {
     // 4:3; its 16:9 like, below, where the camera has none.
     if (aspect_is_4x3(*w, *h) && aspect_pick(camera_modes_4x3(), w, h, fps)) return;
+    if (model_gt_pro()) { format60(w, h, fps); return; }
     if (*w == 1536 && *h == 864 && *fps >= 144 && camera_has_864p144()) {
         *fps = 144;
         return;
@@ -50,12 +56,16 @@ void platform_format(int *w, int *h, int *fps) {
     if ((known && *fps > 99) || *fps > 100) *fps = 100;
 }
 
-int platform_fixed_format(void) { return 0; }
+// The GT Pro runs few of the modes a goggle asks for: it says which one it is in.
+int platform_fixed_format(void) { return model_gt_pro(); }
 
-// The stock four and those KA_FEAT_864P120, 864p144=1 and 1080p120=1 say.
-const char *platform_modes(void) { return NULL; }
+// NULL: the stock four and those KA_FEAT_864P120, 864p144=1, 1080p120=1 and 50fps=1 say.
+const char *platform_modes(void) { return model_gt_pro() ? FORMAT60_MODES : NULL; }
 
-int platform_sensor_fps(int fps) { return fps == 60 ? 60 : fps == 50 ? 50 : fps == 120 ? 120 : fps == 144 ? 144 : 100; }
+int platform_sensor_fps(int fps) {
+    if (model_gt_pro()) return format60_fps(fps);
+    return fps == 60 ? 60 : fps == 50 ? 50 : fps == 120 ? 120 : fps == 144 ? 144 : 100;
+}
 
 int platform_cpu_temp_x100(void) {
     static volatile uint32_t *regs;
@@ -74,28 +84,48 @@ int platform_cpu_temp_x100(void) {
     return (int)(float)(((raw - 127) * 165 / 784 - 40) * 100);
 }
 
-int platform_supply_mv(void) { return -1; }   // the battery is the radio chip's ADC (radio/adc.c)
-
-int platform_hw_ver_mv(void) {
-    int fd = open("/dev/ot_lsadc", O_RDWR), sum = 0;
-    uint32_t model = 1, ch = 1;
-    if (fd < 0) return -1;
+// One channel of the SoC's ADC, mV: model select, enable, start, five reads,
+// stop, disable - stock's sequence. One at a time: it stops the whole ADC.
+static int lsadc_mv(uint32_t ch) {
+    static pthread_mutex_t mtx = PTHREAD_MUTEX_INITIALIZER;
+    uint32_t model = 1;
+    int got[LSADC_READS] = { 0 };
+    pthread_mutex_lock(&mtx);
+    int fd = open("/dev/ot_lsadc", O_RDWR);
+    if (fd < 0) { pthread_mutex_unlock(&mtx); return -1; }
+    int bad = 1;
     if (ioctl(fd, 0xc0044100, &model) >= 0 && ioctl(fd, 0x40044101, &ch) >= 0) {
         usleep(100);
         if (ioctl(fd, 0x4103) >= 0) {
-            for (int i = 0; i < 5; i++) {
+            bad = 0;
+            for (int i = 0; i < LSADC_READS; i++) {
                 usleep(100);
-                sum += ioctl(fd, 0xc0044105, &ch);
+                const int v = ioctl(fd, 0xc0044105, &ch);
+                if (v < 0) bad = 1;
+                got[i] = v;
             }
         }
     }
     ioctl(fd, 0x4104);
     ioctl(fd, 0x40044102, &ch);
     close(fd);
-    int avg = sum / 5;
-    return avg > 0x3ff ? -1 : (int)(avg * 3300.0 / 1023.0);
+    pthread_mutex_unlock(&mtx);
+    const int avg = lsadc_middle(got);
+    return bad || avg > 0x3ff ? -1 : (int)(avg * 3300.0 / 1023.0);
 }
 
+int platform_hw_ver_mv(void) { return lsadc_mv(1); }
+
+// The GT Pro's supply is on channel 0; the Lites' on the radio chip's ADC
+// (radio/adc.c).
+int platform_supply_mv(void) { return model_gt_pro() ? supply_mv_from_adc(lsadc_mv(0)) : -1; }
+
+void platform_radio_supply_off(void) {
+    if (!model_gt_pro()) return;
+    int fd = open("/sys/class/gpio/gpio62/value", O_WRONLY | O_CLOEXEC);
+    if (fd < 0 || write(fd, "0", 1) != 1) perror("platform: the radio's supply (gpio62)");
+    if (fd >= 0) close(fd);
+}
 
 const char *platform_fc_device(void) { return "/dev/ttyAMA1"; }
 int platform_key_open(void) { return open("/sys/class/gpio/gpio0/value", O_RDONLY | O_CLOEXEC); }

@@ -1,4 +1,4 @@
-// Which air unit this is. Both run the same stock firmware, which tells them
+// Which air unit this is. The Lites run the same stock firmware, which tells them
 // apart in its board script (fpv_run_by_type.sh) by a voltage on LSADC
 // channel 1: 0.75-1.05 V is board type 472, the Lite+, 1.5-1.8 V is 482, the
 // Lite (flag files can force a type). The script writes the result to
@@ -13,6 +13,10 @@
 //    (radio/radio.c);
 //  - a front-end module (FEM) switched to high power above 23 dBm, low power
 //    otherwise and at start (radio/power.c).
+// The GT Pro 4W (board type 4861, stock's project 5, its own firmware 17.5.16)
+// has a 4 W amplifier behind the radio chip, two antennas, its own power
+// levels (radio/power_levels.h), no power offsets, its supply on the SoC's
+// ADC and a PS5280 camera (camera/pipeline.c).
 // Not done: the Lite+ also sends audio, which kestrel-air does not.
 // The radio chip firmware and config (bb_demo_sky_cx472.img and
 // bb_config_sky_cx472*.json on the Lite+) are picked by air/start.sh.
@@ -30,6 +34,7 @@
 static const struct { int board_type, prj, cam_imu; const char *name; } models[] = {
     { 482, 4, 1, "Ascent Lite" },
     { 472, 7, 0, "Ascent Lite+" },
+    { 4861, 5, 0, "Ascent GT Pro 4W" },
 };
 static int cur;
 
@@ -81,7 +86,7 @@ int model_init(const char *board_type_file) {
             printf("model: %s (board type %d, from %s)\n", models[i].name, bt, from);
             return 0;
         }
-    printf("model: board type %d (from %s) is not a Lite or Lite+\n", bt, from);
+    printf("model: board type %d (from %s) is not a Lite, Lite+ or GT Pro 4W\n", bt, from);
     return -1;
 }
 
@@ -96,6 +101,7 @@ int model_radio_defaults(void) { return 0; }
 int model_board_type(void) { return 0; }
 int model_prj(void) { return draco_air ? 7 : 0; }
 int model_lite_plus(void) { return 0; }
+int model_gt_pro(void) { return 0; }
 // Stock P1's radio config: pwr_range [5, 23], starting at 23 (200 mW); its
 // calibration rows stop changing above 26. The Draco air's stock config
 // ranges [25, 28], closeloop, so its top is 28.
@@ -120,8 +126,10 @@ int model_radio_defaults(void) { return 1; }
 int model_board_type(void) { return models[cur].board_type; }
 int model_prj(void) { return models[cur].prj; }
 int model_lite_plus(void) { return models[cur].board_type == 472; }
+int model_gt_pro(void) { return models[cur].board_type == 4861; }
 // The Lite has no high-power front end: 100 mW is its top, as stock offers.
-int model_max_dbm(void) { return model_lite_plus() ? 26 : 19; }
+// The GT Pro's 34 is stock's 5000 mW.
+int model_max_dbm(void) { return model_gt_pro() ? 34 : model_lite_plus() ? 26 : 19; }
 int model_cam_imu(void) { return models[cur].cam_imu; }
 const char *model_name(void) { return models[cur].name; }
 

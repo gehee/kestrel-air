@@ -5,6 +5,7 @@
 // running without video, the radio up to pair, the camera retried.
 
 #include "app/app.h"
+#include "video/camtest.h"
 #include "video/video.h"
 #include "camera/image.h"
 #include "imu/imu.h"
@@ -290,7 +291,14 @@ int app_run(volatile sig_atomic_t *keep_running) {
     if (!radio_init_failed && camera) ready(1);
 
     int status = 0;
-    for (int waited = 0, tick = 0; *keep_running; waited++) {
+    const char *camtest = env_str("KA_CAMTEST");
+    if (camtest) {
+        // Without a radio only: no test while a ground may be flying on it.
+        if (!radio_init_failed) puts("app: KA_CAMTEST ignored: the radio is up");
+        else status = camera ? camtest_run(camtest, keep_running) : 1;
+    }
+    const int only_test = camtest && radio_init_failed;
+    for (int waited = 0, tick = 0; *keep_running && !only_test; waited++) {
         usleep(100000);
         // Heat protection, once a second (app/thermal.h).
         if (++tick >= 10) {

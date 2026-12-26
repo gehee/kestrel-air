@@ -29,7 +29,11 @@ void test_model(void) {
     setenv("KA_BOARD_TYPE", "472", 1);
     CHECK(model_init("/nonexistent") == 0 && model_prj() == 7);
 
-    setenv("KA_BOARD_TYPE", "4861", 1);         // a GT: not ours
+    CHECK(!model_gt_pro() && model_max_dbm() == 26);
+    setenv("KA_BOARD_TYPE", "4861", 1);         // the GT Pro 4W
+    CHECK(model_init("/nonexistent") == 0 && model_gt_pro() && !model_lite_plus());
+    CHECK(model_board_type() == 4861 && model_prj() == 5 && !model_cam_imu() && model_max_dbm() == 34);
+    setenv("KA_BOARD_TYPE", "4862", 1);         // another GT: not ours
     CHECK(model_init("/nonexistent") == -1);
     unsetenv("KA_BOARD_TYPE");
     CHECK(model_init(write_file("492\n")) == -1);   // the RC: not ours either

@@ -15,7 +15,7 @@ from the stock app; what is ours is said where it is done.
 | `src/video/` | The encoder channel and its tuning (`encoder.c`), the packet around each slice and the sender (`video.c`), the local packet ring (`ring.c`), `--bb-verbose` timing (`stats.c`) | camera, radio, imu |
 | `src/radio/` | ar_libre's client (`client.c`); the radio set up and run as stock does: requests, events, timers, link state (`radio.c`), channels, pairing, bandwidth, transmit power and standby, the chip's ADC | video, ground, board |
 | `src/ground/` | Messages with the ground on radio port 2: the frame (`frame.c`, no I/O), the ground's commands, the air's reports | radio, camera, video, app |
-| `src/unit/` | The board: Lite or Lite+ (`model.c`), pairing key, LEDs, debug commands (`board.c`); the flight controller over MSP (`fc.c`) | radio, ground |
+| `src/unit/` | The board: Lite, Lite+ or GT Pro 4W (`model.c`), pairing key, LEDs, debug commands (`board.c`); the flight controller over MSP (`fc.c`) | radio, ground |
 | `src/imu/` | The ICM-40609-D, sampled at 1 kHz, its samples carried as SEI after each picture | video |
 | `src/common/` | Clocks, CRC-32C and CRC-8, a small JSON tree | everything |
 

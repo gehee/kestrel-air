@@ -1,5 +1,6 @@
 #include "ground/fov.h"
 #include "camera/pipeline.h"
+#include "camera/format60.h"
 #include "check.h"
 #include <stdio.h>
 #include <string.h>
@@ -62,4 +63,15 @@ void test_fov(void) {
     CHECK(!strcmp(fov_default_modes(), "1280x720@60,1280x720@120,1920x1080@60,1920x1080@120,"
                                        "1536x864@120,1280x720@50,1920x1080@50"));
     ascent = has120 = has50 = 0;
+
+    // A 60 fps sensor (the GT Pro 4W): whatever is asked, a mode it has.
+    static const int ask[][6] = { { 1920, 1080, 120, 1920, 1080, 60 }, { 1280, 720, 120, 1280, 720, 60 },
+        { 1536, 864, 144, 1920, 1080, 60 }, { 2560, 1440, 30, 1920, 1080, 60 }, { 1920, 1080, 50, 1920, 1080, 50 },
+        { 0, 0, 0, 1920, 1080, 60 } };
+    for (unsigned i = 0; i < sizeof(ask) / sizeof(ask[0]); i++) {
+        int w = ask[i][0], h = ask[i][1], f = ask[i][2];
+        format60(&w, &h, &f);
+        CHECK(w == ask[i][3] && h == ask[i][4] && f == ask[i][5]);
+        CHECK(format60_fps(f) == f);
+    }
 }

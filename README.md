@@ -2,7 +2,7 @@
 
 ## Overview
 `kestrel-air` is the air-side application of the kestrel FPV system for the
-**Caddx Ascent Lite and Lite+ air units** (HiSilicon Hi3516CV610, CV2004 or OS02K10
+**Caddx Ascent Lite, Lite+ and GT Pro 4W air units** (HiSilicon Hi3516CV610, CV2004, OS02K10 or PS5280
 sensor, AR8030 radio). It takes the place of the stock air app and runs the unit as it does:
 camera, H.265 encoder, the AR8030 radio and the ground's messages, so a stock
 goggle and [kestrel-gnd](https://github.com/gehee/kestrel-gnd) both work with
@@ -154,6 +154,7 @@ timing, from bytes the stock app always sends as zero:
 | `KA_SLICE_COUNT` | slices a picture; the CTU rows each follow from the height | `2` above 60 fps, `4` at 60 and below |
 | `KA_STRATEGY` | the video strategy, whatever the ground's settings say (0 low delay, 2 wing) | the ground's |
 | `KA_DUMP`, `KA_DUMP_KB` | write the first `KA_DUMP_KB` KiB sent to a file, as an Annex-B stream | off, `8192` |
+| `KA_CAMTEST` | camera test: without a radio, 5 s of video to this file (Annex-B), then exit | off |
 | `KA_BW40` | `1`: widen the video link to 40 MHz on its own when the link is strong (each change re-forms the link, about 0.7 s without picture), and take the goggle's Max Bandwidth cap. Leave it off with an fpvOS goggle: its radio takes the link to 40 MHz by itself, and the two fight | off |
 
 Unset or empty means the default. kestrel-air logs the `KA_*` variables set

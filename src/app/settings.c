@@ -13,7 +13,8 @@ static const struct { const char *name, *def, *what; } known[] = {
     { "KA_WB_RED", "required on AR9311", "initial ISP red gain (Q8)" },
     { "KA_WB_BLUE", "required on AR9311", "initial ISP blue gain (Q8)" },
     { "KA_WB_ORDER", "required on AR9311", "ISP statistics Bayer order" },
-    { "KA_BOARD_TYPE", BOARD_TYPE_FILE, "stock's board type: 482 Lite, 472 Lite+; set by air/start.sh (unit/model.c)" },
+    { "KA_BOARD_TYPE", BOARD_TYPE_FILE, "stock's board type: 482 Lite, 472 Lite+, 4861 GT Pro 4W; set by air/start.sh (unit/model.c)" },
+    { "KA_MAX_DBM",    "the unit's",   "a lower TX power top, dBm (radio/power.c)" },
     { "KA_FOCUS_QP",   "6",            "Focus Mode on the P1: the outer quarters' QP over the centre's, 1-25 (backends/ar9311/encoder.c)" },
     { "KA_IR",         "4 / 2",        "intra refresh, CTU columns (4) or rows (2) per picture; 0: periodic keyframes (video/encoder.c)" },
     { "KA_IR_MODE",    "1",            "intra refresh by rows (0) or columns (1)" },
@@ -30,6 +31,7 @@ static const struct { const char *name, *def, *what; } known[] = {
     { "KA_STRATEGY",   "the ground's", "video_strategy, whatever the ground's INIT_CFG says (app/config.c)" },
     { "KA_DUMP",       "off",          "file: the first KA_DUMP_KB KiB sent, as an Annex-B stream (video/video.c)" },
     { "KA_DUMP_KB",    "8192",         "how much KA_DUMP keeps" },
+    { "KA_CAMTEST",    "off",          "file: without a radio, 5 s of video into it, then exit (video/camtest.c)" },
 };
 #define NKNOWN ((int)(sizeof(known) / sizeof(known[0])))
 

@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "app/config.h"
+#include "app/settings.h"
 #include "app/state.h"
 #include "camera/image.h"
 #include "common/clock.h"
@@ -16,16 +17,24 @@
 #include "unit/model.h"
 #include "video/video.h"
 
+static const struct power_level *level_of(int p) {
+    return model_gt_pro() ? power_level_gt(p) : power_level_of(p);
+}
+// The lowest level: standby's, and the bottom of AUTO's range. 25 mW: 13, on
+// the GT Pro 11.
+static int lowest_dbm(void) { return model_gt_pro() ? 11 : 13; }
+
 // mW to the radio's level on this board: stock's table, its labels 1 dB
 // above the level (kept: the board's gain after the chip is not known; a
 // "nearest dBm" table would run it about 1 dB over its labels). Values under
 // 20 are taken as dBm. Nothing above 500 mW (26): the 630 / 790 mW TEST
 // levels (27 / 28) are gone - at 27 the SNR at the goggle was 1.5-4.7 dB under
-// 200 mW's (flight 2026-10-30, Lite+): the amplifier distorts past ~26.
+// 200 mW's (flight 2026-10-30, Lite+): the amplifier distorts past ~26. The GT
+// Pro has an amplifier of its own and stock's table for it, up to 5000 mW (34).
 static int power_dbm(int p) {
     if (p < 20) return p;
-    if (p >= 1013 && p <= 1026) return p - 1000;   // /tmp/ka-tune pwr=N (bench): N dBm
-    const struct power_level *l = power_level_of(p);
+    if (p >= 1000 + lowest_dbm() && p <= (model_gt_pro() ? 1033 : 1026)) return p - 1000;   // /tmp/ka-tune pwr=N (bench): N dBm
+    const struct power_level *l = level_of(p);
     return l ? l->dbm : -1;
 }
 
@@ -69,6 +78,12 @@ static void set_local_power(int p) {
         printf("radio: %d dBm is above this unit's %d dBm: %d dBm\n", dbm, model_max_dbm(), model_max_dbm());
         dbm = model_max_dbm();
     }
+    // KA_MAX_DBM: a lower top than the unit's, from the launcher.
+    const int cap = env_int("KA_MAX_DBM", 0);
+    if (cap > 0 && dbm > cap) {
+        printf("radio: %d dBm capped to %d dBm (KA_MAX_DBM)\n", dbm, cap);
+        dbm = cap;
+    }
     if (thermal_cap_dbm >= 0 && dbm > thermal_cap_dbm) {
         printf("radio: %d dBm capped to %d dBm while the SoC is hot\n", dbm, thermal_cap_dbm);
         dbm = thermal_cap_dbm;
@@ -77,9 +92,9 @@ static void set_local_power(int p) {
     // the ground's power requests between 25 mW and the level (an Open8030
     // radio: SET 9 {2, max, min} with min below max); a fixed level is a
     // range of one.
-    const struct power_level *lvl = power_level_of(p);
+    const struct power_level *lvl = level_of(p);
     const int automatic = lvl && lvl->automatic;
-    const int min_dbm = automatic && dbm > 13 ? 13 : dbm;
+    const int min_dbm = automatic && dbm > lowest_dbm() ? lowest_dbm() : dbm;
     uint8_t a[3] = { 2, (uint8_t)dbm, (uint8_t)min_dbm }, b[2] = { 8, (uint8_t)dbm };
     // Retried until the radio takes them; a refusal is said once, with its
     // code, instead of looping silently (a level the radio's calibration
@@ -94,7 +109,7 @@ static void set_local_power(int p) {
         if (tries++ == 0) printf("radio: TX power %d dBm: SET 8 refused (%d), retrying\n", dbm, e);
         usleep(10000);
     }
-    printf("radio: TX power %d dBm (%d mW asked)%s\n", dbm, p, automatic ? ", AUTO from 13 dBm" : "");
+    printf("radio: TX power %d dBm (%d mW asked)%s\n", dbm, p, automatic ? ", AUTO" : "");
     applied_dbm = dbm;
     // The Lite+'s front end goes to high power above 23 dBm (stock: 500 mW).
     if (model_lite_plus()) {
@@ -110,7 +125,10 @@ void *r_standby_thread(void *arg) {
     // ground's gain jumps 6 dB or more from frame to frame - 3.6% of frames
     // failed and 4.7% were sent again on the bench (40 MHz MCS 8, ~1 m),
     // against 1.3% / 1.3% from 13 dBm up (2026-11-02).
-    const int low = 13;
+    // The GT Pro: its lowest level too, with the amplifier in. Stock bypasses
+    // the amplifier here and raises the radio chip to level 30 instead: not
+    // done, as nobody has measured it - a bypass that did not take would be 2 W.
+    const int low = lowest_dbm();
     int cur = -1, low_power = 0, first = 1, cur_pathb = 1, cur_cap = -1;
     for (;;) {
         if (!first && !r_connected) {

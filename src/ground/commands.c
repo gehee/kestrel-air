@@ -51,7 +51,7 @@ static int res_ok(int w, int h, int fps) {
 }
 
 static int power_ok(int mw) {
-    if (power_level_of(mw)) return mw;
+    if (model_gt_pro() ? power_level_gt(mw) : power_level_of(mw)) return mw;
     printf("ground: ground power setting not in the map, max_pwr=%d\n", 501);
     return 501;
 }

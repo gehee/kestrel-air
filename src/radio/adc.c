@@ -14,6 +14,8 @@
 #include "platform/platform.h"
 #include "app/state.h"
 #include "common/clock.h"
+#include "radio/supply.h"
+#include "unit/model.h"
 
 static int adc_n, adc_filt, adc_offset;
 
@@ -49,6 +51,18 @@ int radio_batt_mv(void) {
 }
 
 
+// The GT Pro 4W's cut-off (radio/supply.h). The radio's supply is off after it
+// until a restart; the LEDs then say there is no radio.
+static void supply_guard(void) {
+    static int low;
+    if (!model_gt_pro()) return;
+    const int mv = platform_supply_mv();
+    if (!supply_cut_step(mv, r_hooks.flying && r_hooks.flying(), &low)) return;
+    printf("radio: supply at %d mV: the radio switched off (it needs 11.1 V or more)\n", mv);
+    platform_radio_supply_off();
+    radio_init_failed = 1;
+}
+
 // The SoC's temperature sensor, read through /dev/mem as stock reads it.
 // The SoC temperature, every 500 ms: the SoC temperature (at
 // 110 C stock reboots the unit, and so does this), then the battery ADC.
@@ -64,6 +78,7 @@ void *r_adc_thread(void *arg) {
             sleep(2);
         }
         update_batt();
+        supply_guard();
         usleep(500000);
     }
     return NULL;
