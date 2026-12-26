@@ -1,9 +1,13 @@
 #include "video/internal.h"
 #include "video/video.h"
+#include "app/state.h"
 #include <stdio.h>
 #include <unistd.h>
 
 static int send_cmd(int enable) {
+    // No camera yet, so no read thread to take it (app.c starts the video with
+    // the camera): a stop left here would be the first thing that thread sees.
+    if (atomic_load(&shared.camera_failed)) return 0;
     if (cmd_req) {
         printf("video: send %s, warning: request busy\n", enable ? "start" : "stop");
         return -1;

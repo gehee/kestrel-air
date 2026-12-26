@@ -71,7 +71,8 @@ static void *apply_thread(void *arg) {
     // or rate restarts the whole pipeline first.
     int w = w0, h = h0, f = s[0x15];
     app_ch0_remap(&w, &h, &f);
-    const int fixed = platform_fixed_format();
+    // Without a camera its modes are not known: the request is kept.
+    const int fixed = platform_fixed_format() && !atomic_load(&shared.camera_failed);
     const int sw = fixed ? w : w0, sh = fixed ? h : h0, sf = fixed ? f : s[0x15];
     if (sw != cfg_get("ch0_width", 0) || sh != cfg_get("ch0_height", 0) || sf != cfg_get("ch0_fps", 0)) {
         video_send_stop();
@@ -201,7 +202,7 @@ static void set_chn_res(int chn, int w, int h, int fps) {
         int rw = w, rh = h, rf = fps;
         app_ch0_remap(&rw, &rh, &rf);
         // The mode that runs, on a backend with fixed modes (apply_thread).
-        if (platform_fixed_format()) { w = rw; h = rh; fps = rf; }
+        if (platform_fixed_format() && !atomic_load(&shared.camera_failed)) { w = rw; h = rh; fps = rf; }
         cfg_set("ch0_width", w);
         cfg_set("ch0_height", h);
         cfg_set("ch0_fps", fps);

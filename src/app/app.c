@@ -110,6 +110,12 @@ int app_set_sensor_res(int w, int h, int fps, int angle) {
         puts("app: the camera is off for heat: the new output size when it is back");
         return 0;
     }
+    // None yet: app_run's retry brings it up in the stored settings.
+    if (atomic_load(&shared.camera_failed)) {
+        pthread_mutex_unlock(&camera_mtx);
+        puts("app: no camera: the new output size when it comes up");
+        return 0;
+    }
     int sf = platform_sensor_fps(fps);
     image_pause();
     camera_pipeline_destroy();
@@ -294,9 +300,16 @@ int app_run(volatile sig_atomic_t *keep_running) {
         // Without a camera: try it again now and then, never while pairing.
         if (camera || waited < CAMERA_RETRY_S * 10 || board_pairing()) continue;
         waited = 0;
-        if (camera_up(w, h, f, sf, angle)) continue;
-        camera = 1;
-        atomic_store(&shared.camera_failed, 0);
+        // The ground may have set another size, rate or angle since the start.
+        w = cfg_get("ch0_width", 1920); h = cfg_get("ch0_height", 1080); f = cfg_get("ch0_fps", 120);
+        angle = cfg_get("angle", 0);
+        app_ch0_remap(&w, &h, &f);
+        sf = platform_sensor_fps(f);
+        pthread_mutex_lock(&camera_mtx);
+        camera = camera_up(w, h, f, sf, angle) == 0;
+        if (camera) atomic_store(&shared.camera_failed, 0);
+        pthread_mutex_unlock(&camera_mtx);
+        if (!camera) continue;
         puts("app: camera up");
         if (!radio_init_failed) {
             video_start();

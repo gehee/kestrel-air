@@ -5,12 +5,15 @@
 #include <string.h>
 #include "platform/platform.h"
 #include "camera/pipeline.h"
+#include "unit/model.h"
 static int pressed, failed;
 int camera_has_720p90(void) { return 0; }   // platform_format's: the camera is not linked
 int camera_has_720p100(void) { return 0; }
 int camera_has_scaled_720p(void) { return 0; }
 int camera_has_50fps(void) { return 0; }
 const char *camera_modes_4x3(void) { return ""; }
+const char *model_bind_input(void) { return "p1-air-bind"; }   // nor the model
+const char *model_led_path(int red) { (void)red; return NULL; }
 int __wrap_ioctl(int fd, unsigned long request, ...) {
     assert(fd == 42);
     assert(request == EVIOCGKEY((KEY_MAX + 8) / 8));
