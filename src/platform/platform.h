@@ -1,6 +1,7 @@
 // Board/SoC operations that must never cross hardware backends.
 #pragma once
 void platform_sensor_boot(void);
+void platform_sensor_clock(int mhz); // HiSilicon only: 24 or 27
 void platform_record_init(void);
 void platform_format(int *w, int *h, int *fps);
 int platform_fixed_format(void); // 1: platform_format gives one mode, whatever was asked

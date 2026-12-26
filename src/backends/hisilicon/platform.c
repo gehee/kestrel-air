@@ -14,13 +14,15 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
-void platform_sensor_boot(void) {
+// The clock kestrel-air's camera setup gives the sensor it found (camera_sensor_probe).
+void platform_sensor_boot(void) { platform_sensor_clock(model_gt_pro() ? 27 : 24); }
+
+void platform_sensor_clock(int mhz) {
     int fd = open("/dev/mem", O_RDWR | O_SYNC);
     if (fd >= 0) {
         volatile uint32_t *r = mmap(NULL, 0x10000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0x11010000);
         if (r != MAP_FAILED) {
-            // The sensor's clock: 24 MHz (4), the GT Pro's PS5280 27 (10).
-            const uint32_t v = r[0x8440 / 4], sel = model_gt_pro() ? 10 : 4;
+            const uint32_t v = r[0x8440 / 4], sel = mhz == 27 ? 10 : 4;   // else 24
             if (((v >> 12) & 0xf) != sel) r[0x8440 / 4] = (v & ~0xf000u) | sel << 12;
             munmap((void *)r, 0x10000);
         }
@@ -39,7 +41,7 @@ void platform_record_init(void) {
 void platform_format(int *w, int *h, int *fps) {
     // 4:3; its 16:9 like, below, where the camera has none.
     if (aspect_is_4x3(*w, *h) && aspect_pick(camera_modes_4x3(), w, h, fps)) return;
-    if (model_gt_pro()) { format60(w, h, fps); return; }
+    if (camera_sensor_60fps()) { format60(w, h, fps); return; }
     if (*w == 1536 && *h == 864 && *fps >= 144 && camera_has_864p144()) {
         *fps = 144;
         return;
@@ -56,14 +58,15 @@ void platform_format(int *w, int *h, int *fps) {
     if ((known && *fps > 99) || *fps > 100) *fps = 100;
 }
 
-// The GT Pro runs few of the modes a goggle asks for: it says which one it is in.
-int platform_fixed_format(void) { return model_gt_pro(); }
+// The GT Pro's own camera runs few of the modes a goggle asks for: it says which
+// one it is in. A Lite's camera on it runs as on a Lite.
+int platform_fixed_format(void) { return camera_sensor_60fps(); }
 
 // NULL: the stock four and those KA_FEAT_864P120, 864p144=1, 1080p120=1 and 50fps=1 say.
-const char *platform_modes(void) { return model_gt_pro() ? FORMAT60_MODES : NULL; }
+const char *platform_modes(void) { return camera_sensor_60fps() ? FORMAT60_MODES : NULL; }
 
 int platform_sensor_fps(int fps) {
-    if (model_gt_pro()) return format60_fps(fps);
+    if (camera_sensor_60fps()) return format60_fps(fps);
     return fps == 60 ? 60 : fps == 50 ? 50 : fps == 120 ? 120 : fps == 144 ? 144 : 100;
 }
 

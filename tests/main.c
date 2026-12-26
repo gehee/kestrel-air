@@ -19,6 +19,7 @@ int main(void) {
     test_camlock();
     test_fov();
     test_aspect();
+    test_wiring();
     test_thermal();
     printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;
