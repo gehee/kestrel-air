@@ -89,6 +89,11 @@ static int write_frame_locked(const uint8_t *f, int n, int timeout_ms, int tries
 
 int ground_send(const uint8_t *payload, int len) {
     uint8_t f[4096 + 11];
+    // Nothing without a link: the radio keeps what it cannot send, the writes fail,
+    // reopen_ctrl opens a new socket every few seconds, and the radio chip runs out of
+    // memory for them ("buffer alloc err") and hangs: 40 s after its start on the GT
+    // Pro, by the frame clock's message alone, once a second (2026-12-23).
+    if (!radio_connected()) return -1;
     if (len > 0xffa) return 0;
     pthread_mutex_lock(&tx_mtx);
     uint8_t seq = ++tx_seq;

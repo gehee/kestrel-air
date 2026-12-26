@@ -1,4 +1,5 @@
 #include "platform/platform.h"
+#include "app/settings.h"
 #include "camera/pipeline.h"
 #include "camera/aspect.h"
 #include <fcntl.h>
@@ -124,4 +125,4 @@ int platform_radio_board_controls(void) { return 1; }
 // The radio clock off the radio's frame (radio/frameclock.c): the video's
 // radio-clock stamps to some 10-20 us, for the goggle's latency figures and
 // its screen sync. Nothing locks the camera to the frame.
-int platform_frameclock(void) { return 1; }
+int platform_frameclock(void) { return env_int("KA_FRAMECLOCK", 1) != 0; }
