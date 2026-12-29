@@ -21,7 +21,7 @@
 #include "app/state.h"
 #include "radio/frameclock.h"
 #include "video/aptrack.h"
-#include "video/backlog.h"
+#include "video/ratectl.h"
 #include "radio/radio.h"
 #include "kestrel_air.h"
 
@@ -67,40 +67,83 @@ volatile uint32_t left_frames;   // encoder backlog, as the drop thread sees it
 volatile int busy;               // bit1 local backlog, bit2 link down
 static volatile int send_enabled = 1;
 volatile int cmd_req, cmd_enable;   // send start / stop, taken by the read thread
-uint16_t fc_bitmap = 0xffff;     // flow-control bitmap
 static int fps_coef = 10;
 
 
-// The local backlog marks the send path
-// busy (the drop thread then pauses the encoder) or trims the bitrate.
-static void cache_monitor(void) {
-    static int cnt5;
-    int n = ring_count();
-    if (n >= 16) {
-        busy |= 2;
-    } else if (n >= 10) {
-        if (!(fc_bitmap & 8)) return;
-        if (cnt5 == 0) {
-            if (video_verbose) printf("video: bitrate down, %d pictures queued in the encoder\n", n);
-            venc_down(1);
-        }
-        cnt5 = (cnt5 + 1) % 5;
-    } else {
-        busy &= ~2;
+// ---- the bitrate -----------------------------------------------------------
+
+// What the send thread measures for the controller (ratectl.h): how long a
+// picture's last slice took from the encoder until the radio had it, smoothed
+// over some eight pictures. The slices before it are in that wait too.
+#define DELAY_SET_MS 15
+#define STALE_US 150000         // a slice waiting longer counts by its wait so far
+#define LOW_WATER_MS 200
+static atomic_uint sent_delay_us;
+static ratectl rate;
+static atomic_int rate_scale = 10;      // the ground's ask, tenths, taken by the read thread
+static int pic_slices = 1;              // slices of the last picture
+static int ring_low = -1;               // the fewest slices waiting, this window
+static int ring_low_done;               // and in the one before
+
+static void delay_add(uint64_t us) {
+    const unsigned was = atomic_load(&sent_delay_us);
+    if (us > 1000000) us = 1000000;
+    atomic_store(&sent_delay_us, was ? (unsigned)((int64_t)was + ((int64_t)us - was) / 8) : (unsigned)us);
+}
+
+double video_send_delay_ms(void) {
+    const uint64_t oldest = ring_oldest(), now = mono_us();
+    const uint64_t wait = oldest && now > oldest ? now - oldest : 0, d = atomic_load(&sent_delay_us);
+    return (double)(wait > STALE_US && wait > d ? wait : d) / 1000.0;
+}
+
+void video_scale_bitrate(int num, int den) { if (den > 0) atomic_store(&rate_scale, num * 10 / den); }
+
+static void rate_reset(void) {
+    atomic_store(&sent_delay_us, 0);
+    ring_low = -1;
+    ring_low_done = 0;
+    ratectl_init(&rate, env_int("KA_RATE_DELAY_MS", DELAY_SET_MS), radio_retx_events());
+}
+
+// A picture's worth of video at the encoder's rate, in the relay's units.
+static int relay_pictures_x10(void) {
+    const int pic = venc_fps ? venc_kbps * 128 / venc_fps : 0;
+    return radio_relay_mode() && pic ? (int)((int64_t)radio_relay_vbuf() * 10 / pic) : 0;
+}
+
+// Every turn of the read loop: the send path marked busy when too much waits
+// (the drop thread then pauses the encoder), and the rate, every RATE_TICK_MS
+// and at once when the link carries less.
+static void rate_update(void) {
+    static uint64_t tick, window;
+    static int link;
+    const int waiting = ring_count(), relay = relay_pictures_x10();
+    if (waiting >= 16 || relay > 30) busy |= 2;
+    else if (waiting < 10) busy &= ~2;
+    if (ring_low < 0 || waiting < ring_low) ring_low = waiting;
+
+    const uint64_t now = mono_ms();
+    if (now - window >= LOW_WATER_MS) { ring_low_done = ring_low; ring_low = waiting; window = now; }
+    const int carries = radio_link_kbps();
+    if (now - tick < RATE_TICK_MS && carries >= link) return;
+    tick = now;
+    link = carries;
+    const int scale = atomic_exchange(&rate_scale, 10);
+    if (scale != 10) ratectl_scale(&rate, scale / 10.0);
+    const rate_in in = {
+        .now_ms = now, .link_kbps = carries, .max_kbps = radio_max_kbps(), .cur_kbps = venc_kbps,
+        .delay_ms = video_send_delay_ms(), .retx_events = radio_retx_events(),
+        .backlog = ring_low_done >= 2 * pic_slices || relay > 11,
+    };
+    const int kbps = ratectl_tick(&rate, &in);
+    if (kbps != venc_kbps) {
+        if (video_verbose)
+            printf("video: rate %d -> %d kbps, link %d, delay %.1f ms, k %.2f%s%s\n", in.cur_kbps, kbps, carries,
+                   in.delay_ms, rate.k, *rate.why ? ", " : "", rate.why);
+        set_venc_bitrate(0, kbps);
     }
-    // Through a relay, its own video backlog counts too.
-    if (radio_relay_mode()) {
-        static int c;
-        int fb = venc_fps ? radio_tgt_bitrate() * 128 / venc_fps : 0;
-        int v = radio_relay_vbuf();
-        if (fb && v > 3 * fb) {
-            busy |= 2;
-        } else if (fb && v > fb * 11 / 10) {
-            if (video_verbose) printf("video: bitrate down, local backlog (%d)\n", c);
-            if (c > 3) { c = 0; venc_down(1); }
-            c++;
-        }
-    }
+    roi_update(1);
 }
 
 // The radio clock: now - offset, the offset (now - AP time) refreshed every
@@ -177,9 +220,9 @@ static void *read_thread(void *arg) {
     prctl(PR_SET_NAME, "ka-read");   // its name in top and /proc
     (void)arg;
     static uint8_t stash[0x7d000];
-    uint32_t stash_len = 0, p_bytes = 0;
+    uint32_t stash_len = 0;
     uint16_t seq = 0;
-    int cnt = 0, slice_idx = 0, first = 1;
+    int slice_idx = 0;
     uint8_t *pkt = NULL;
     uint32_t coef_t = 0;
 
@@ -217,20 +260,17 @@ static void *read_thread(void *arg) {
         if (!venc_running) {
             if (shared.stream_pause) { usleep(20000); continue; }
             ring_flush(1500);
-            int tgt = radio_tgt_bitrate();
             tune_poll();       // ours: a corrected tune file counts at once
             venc_recreate = 0;
-            if (venc_create((int)(tgt * 0.8)) == 0) {
+            if (venc_create(ratectl_start(radio_link_kbps(), radio_max_kbps())) == 0) {
+                rate_reset();
                 venc_start();
                 roi_update(1);
             } else {
                 usleep(100000);   // refused (a bad tune value?): not a busy loop
             }
-            cnt = 0;
-            first = 1;
             stash_len = 0;
             slice_idx = 0;        // ours: the new channel starts a new picture
-            p_bytes = 0;
             continue;
         }
 
@@ -248,30 +288,9 @@ static void *read_thread(void *arg) {
             roi_update(1);
         }
 
-        // The rate: up by 512 kbps at a time towards the target, down to
-        // 70% of it at once.
-        int cur = venc_kbps, want = radio_tgt_bitrate();
-        if (cur < want) {
-            cnt++;
-            if (cnt == 1 || cnt > (first ? 20 : 48)) {
-                if (radio_retx_too_many()) {
-                    int nk = (int)((double)cur - (double)want * 0.1);
-                    if (nk >= want / 2) set_venc_bitrate(0, nk, 3);
-                } else {
-                    set_venc_bitrate(0, cur + 512 < want ? cur + 512 : want, 3);
-                }
-                cnt = 1;
-            }
-        } else if (want < cur) {
-            set_venc_bitrate(0, (int)(radio_tgt_bitrate() * 0.7), 4);
-            cnt = 0;
-        } else {
-            roi_update(1);
-            cnt = 0;
-        }
+        rate_update();
 
         if (!pkt && !(pkt = ring_reserve(PKT_MAX))) { usleep(2000); continue; }
-        cache_monitor();
         vframe f = {0};
         uint8_t *payload = pkt + HDR + EXT;
         int r = stream_get(payload + stash_len, PKT_MAX - HDR - EXT - 4 - stash_len, &f, 50);
@@ -281,7 +300,6 @@ static void *read_thread(void *arg) {
             usleep(5000);
             continue;
         }
-        first = 0;
         if (f.type == 3) {                   // parameter sets: in front of the keyframe
             if (stash_len + f.len < sizeof(stash)) {
                 memcpy(stash + stash_len, payload + stash_len, f.len);
@@ -342,6 +360,7 @@ static void *read_thread(void *arg) {
             if (++slice_idx > KA_SLICE_INDEX) printf("video: slice index %d\n", slice_idx);
         } else {
             h[KA_H_SLICE] |= KA_SLICE_LAST;
+            pic_slices = slice_idx + 1;
             slice_idx = 0;
         }
         h[KA_H_SET_FPS] = (uint8_t)cfg_get("ch0_fps", 120);
@@ -373,27 +392,12 @@ static void *read_thread(void *arg) {
                     int c = (int)((isp.exp_time_us * 10 + lim / 20) / lim);
                     if (c >= 13 && c != fps_coef) {
                         fps_coef = c;
-                        fc_bitmap = c < 15 ? 0xffff : 0;
                     }
                 } else {
                     fps_coef = 10;
-                    fc_bitmap = 0xffff;
                 }
             }
             radio_set_fps_coef(fps_coef);
-        }
-        // An oversized P-frame (over 1.2x the average frame) trims the rate.
-        if ((fc_bitmap & 2) && f.type != 1) {
-            p_bytes += len;
-            if (f.frame_end) {
-                int tgt = radio_tgt_bitrate();
-                uint32_t lim = (uint32_t)((int)(tgt / (fps * 8.0) * 1024.0)) * 12 / 10;
-                if (p_bytes > lim) {
-                    if (video_verbose) printf("video: bitrate down, picture of %u bytes over the target %u\n", p_bytes, lim);
-                    venc_down(1);
-                }
-                p_bytes = 0;
-            }
         }
     }
     return NULL;
@@ -509,7 +513,6 @@ static void send_rt(int on) {
 static void *send_thread(void *arg) {
     prctl(PR_SET_NAME, "ka-send");   // its name in top and /proc
     (void)arg;
-    uint32_t last_check = 0;
     // Debug: KA_DUMP=file writes the first KA_DUMP_KB (default 8192) KiB of what goes on
     // the radio, slices in order, as an Annex-B stream. It adds a write to each send.
     int dump_fd = -1;
@@ -562,31 +565,10 @@ static void *send_thread(void *arg) {
             }
             uint64_t pts;
             memcpy(&pts, h + 18, 8);
+            if (ok && (h[KA_H_SLICE] & KA_SLICE_LAST)) delay_add(t_end - s[i].t_got);
             tstat_add(pts, s[i].t_got, t_start, t_end, (h[KA_H_SLICE] & KA_SLICE_LAST) != 0);
         }
-        const uint8_t last_flags = h[KA_H_SLICE], last_fps = h[KA_H_FPS];
         ring_release_n(k);
-
-        // The radio's own backlog on port 3 trims the rate. Asked after the
-        // write (backlog.h), where stock asks before a picture's last slice:
-        // there the slice waited for the answer, about 1 ms, 20 times a second
-        // (GT Pro 1080p100, 2026-12-25).
-        const uint32_t now = raw_ms();
-        if (cfg_get("video_strategy", 0) != 2 && radio_connected() && (fc_bitmap & 1) &&
-            backlog_ask(now, last_check, last_flags, ring_count())) {
-            last_check = now;
-            int left = radio_ringbuf_left();
-            if (left >= 0) {
-                if (sent > 0) left = backlog_before(left, (uint32_t)sent);
-                if (radio_relay_mode() && radio_relay_bb_left() > left) left = radio_relay_bb_left();
-                const int lim = backlog_limit(radio_tgt_bitrate(), radio_mcs(), last_fps);
-                if (left > lim) {
-                    if (video_verbose) printf("video: bitrate down, radio queue limit %d, queued %d\n", lim, left);
-                    set_venc_bitrate(0, (int)(venc_kbps * 0.8), 5);
-                    usleep(2000);
-                }
-            }
-        }
     }
     return NULL;
 }

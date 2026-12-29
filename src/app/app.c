@@ -54,7 +54,6 @@ static int flying(void) { return fc_flying(); }
 
 // The radio's hooks into the encoder, which exists only with a camera.
 static int no_camera(void) { return atomic_load(&shared.camera_failed) || atomic_load(&shared.camera_hot); }
-static void set_bitrate(int kbps) { if (!no_camera()) video_set_bitrate(kbps); }
 static int tgt_fps(void) { return no_camera() ? 0 : video_tgt_fps(); }
 
 // /tmp/devinfo2.txt, as stock writes it once the sensor has answered.
@@ -279,7 +278,7 @@ int app_run(volatile sig_atomic_t *keep_running) {
     // with the LEDs saying so, as stock does. Video waits for a camera;
     // the ground's reports do not: the info tab (status, power options)
     // needs no video.
-    radio_hooks hooks = { set_bitrate, tgt_fps, flying };
+    radio_hooks hooks = { tgt_fps, flying };
     if (radio_start(&hooks)) {
         fprintf(stderr, "app: radio setup failed\n");
         radio_init_failed = 1;

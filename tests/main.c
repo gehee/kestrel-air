@@ -15,7 +15,7 @@ int main(void) {
     test_fcpoll();
     test_frame_edge();
     test_info_clock();
-    test_backlog();
+    test_ratectl();
     test_aptrack();
     test_power();
     test_camlock();

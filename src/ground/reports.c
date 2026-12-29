@@ -241,7 +241,7 @@ static void put16(uint8_t *p, int v) {
 // Once a second in the log (/tmp/air.log), linked or
 // not: what the air side is doing, for the range of a flight - the power
 // applied and what the radio's power detectors read (TSSI, both paths), the
-// link as the radio has it, the encoder against its target.
+// link as the radio has it, the encoder's rate and the wait for the radio.
 static void log_status(void) {
     static uint64_t status_ms;
     const uint64_t now_ms = mono_ms();
@@ -250,9 +250,9 @@ static void log_status(void) {
     radio_period r;
     radio_period_info(&r);
     printf("status: armed=%d standby=%d tx=%ddBm tssi=%u/%u gain=%u/%u ofs=%d/%d mcs=%d thr=%dkbps"
-           " video=%d/%dkbps linked=%d batt=%umV getfail=%u sendfail=%u\n",
+           " video=%dkbps delay=%.1fms linked=%d batt=%umV getfail=%u sendfail=%u\n",
            fc_flying(), shared.low_power ? 1 : 0, radio_tx_dbm(), r.tssi_a, r.tssi_b, r.gain_a, r.gain_b,
-           r.ofs_a, r.ofs_b, radio_mcs(), radio_throughput(), video_kbps(), radio_tgt_bitrate(),
+           r.ofs_a, r.ofs_b, radio_mcs(), radio_throughput(), video_kbps(), video_send_delay_ms(),
            radio_connected(), (unsigned)radio_batt_mv(), (unsigned)shared.venc_get_fail,
            (unsigned)shared.vsend_fail);
 }

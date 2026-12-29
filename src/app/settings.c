@@ -22,6 +22,7 @@ static const struct { const char *name, *def, *what; } known[] = {
     { "KA_GOP",        "one sweep",    "GOP length; with intra refresh one sweep (17 at 1080p), else 25" },
     { "KA_VBV_MS",     "50",           "P1 Air: the encoder's rate-control buffer, ms (backends/ar9311/encoder.c)" },
     { "KA_CU_RC",      "1",            "P1 Air: rate control by blocks, 0 by pictures" },
+    { "KA_RATE_DELAY_MS", "15",        "the wait for the radio the bitrate is steered to, ms (video/ratectl.c)" },
     { "KA_SLICE_COUNT", "by size",     "slices a picture (2 above 60 fps, 4 at 60 and below); rows each from the height (video/slices.c)" },
     { "KA_LATINFO",    "1",            "0: leave the header bytes that are ours as the stock app sends them" },
     { "KA_FRAMECLOCK", "1",            "0: the radio clock off its frame off (radio/frameclock.c)" },

@@ -9,8 +9,8 @@ void video_link(int up);                 // radio link events mark the send path
 extern int video_verbose;                // --bb-verbose
 extern int video_window;                 // --bb-window: unacknowledged video writes allowed
 extern volatile int video_stream_flag;   // 1 got a packet, 0 a 50 ms wait came up empty
-void video_set_bitrate(int kbps);
-void video_scale_bitrate(int num, int den);
+void video_scale_bitrate(int num, int den);   // the ground asks for a lower rate for now
+double video_send_delay_ms(void);           // out of the encoder -> taken by the radio
 void video_enable_idr(int enable);
 int video_tune_armed(void);  // /tmp/ka-tune armed=1: the FC taken as armed (bench)
 int video_tune_pwr(void);    // /tmp/ka-tune pwr=N: TX power N dBm (13..26, the GT Pro 11..33) while armed, -1 none
