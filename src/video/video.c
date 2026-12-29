@@ -76,7 +76,7 @@ static int fps_coef = 10;
 // picture's last slice took from the encoder until the radio had it, smoothed
 // over some eight pictures. The slices before it are in that wait too.
 #define DELAY_SET_MS 15
-#define STALE_US 150000         // a slice waiting longer counts by its wait so far
+#define STALE_US 30000          // a slice waiting longer counts by its wait so far
 #define LOW_WATER_MS 200
 static atomic_uint sent_delay_us;
 static ratectl rate;
@@ -91,9 +91,13 @@ static void delay_add(uint64_t us) {
     atomic_store(&sent_delay_us, was ? (unsigned)((int64_t)was + ((int64_t)us - was) / 8) : (unsigned)us);
 }
 
-double video_send_delay_ms(void) {
+static uint64_t oldest_wait_us(void) {
     const uint64_t oldest = ring_oldest(), now = mono_us();
-    const uint64_t wait = oldest && now > oldest ? now - oldest : 0, d = atomic_load(&sent_delay_us);
+    return oldest && now > oldest ? now - oldest : 0;
+}
+
+double video_send_delay_ms(void) {
+    const uint64_t wait = oldest_wait_us(), d = atomic_load(&sent_delay_us);
     return (double)(wait > STALE_US && wait > d ? wait : d) / 1000.0;
 }
 
@@ -114,19 +118,21 @@ static int relay_pictures_x10(void) {
 
 // Every turn of the read loop: the send path marked busy when too much waits
 // (the drop thread then pauses the encoder), and the rate, every RATE_TICK_MS
-// and at once when the link carries less.
+// and at once when the link carries less or the encoder is to pause.
 static void rate_update(void) {
     static uint64_t tick, window;
-    static int link;
+    static int link, stuck;
     const int waiting = ring_count(), relay = relay_pictures_x10();
-    if (waiting >= 16 || relay > 30) busy |= 2;
+    const int was = stuck;
+    stuck = ratectl_pause(stuck, (double)oldest_wait_us() / 1000.0);
+    if (stuck || waiting >= 16 || relay > 30) busy |= 2;
     else if (waiting < 10) busy &= ~2;
     if (ring_low < 0 || waiting < ring_low) ring_low = waiting;
 
     const uint64_t now = mono_ms();
     if (now - window >= LOW_WATER_MS) { ring_low_done = ring_low; ring_low = waiting; window = now; }
     const int carries = radio_link_kbps();
-    if (now - tick < RATE_TICK_MS && carries >= link) return;
+    if (now - tick < RATE_TICK_MS && carries >= link && !(stuck && !was)) return;
     tick = now;
     link = carries;
     const int scale = atomic_exchange(&rate_scale, 10);

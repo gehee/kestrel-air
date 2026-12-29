@@ -28,6 +28,11 @@ static sim fresh(int figure, int cap) {
 }
 
 void test_ratectl(void) {
+    // The encoder pauses once the oldest slice has waited twice the set
+    // point, and until the wait is short again.
+    CHECK(!ratectl_pause(0, 15) && !ratectl_pause(0, 29) && ratectl_pause(0, 31));
+    CHECK(ratectl_pause(1, 20) && !ratectl_pause(1, 5));
+
     // A new encoder starts under the share; no link figure is the least.
     CHECK(ratectl_start(33880, 0) == (int)(33880 * 0.545 * 0.8));
     CHECK(ratectl_start(33880, 8000) == 8000);

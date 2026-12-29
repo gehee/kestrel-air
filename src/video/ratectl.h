@@ -33,4 +33,8 @@ typedef struct {
 void ratectl_init(ratectl *r, double set_ms, uint32_t retx_events);
 int  ratectl_start(int link_kbps, int max_kbps);   // the rate of a new encoder
 int  ratectl_tick(ratectl *r, const rate_in *in);  // the rate to run at: cur_kbps for no change
+// Whether the encoder's input is to pause: the oldest slice here has waited
+// wait_ms already, `paused` is the answer before. New pictures would only wait
+// behind it, so a few are left out before they are encoded.
+int  ratectl_pause(int paused, double wait_ms);
 void ratectl_ask(ratectl *r, double by);           // the ground asks for less for now

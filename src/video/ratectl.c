@@ -44,6 +44,8 @@
 #define MIN_UP 0.05             // smaller steps wait until a second has gone by
 #define MIN_DOWN 0.03
 #define STEP_EVERY_MS 1000
+#define PAUSE_MS 30             // twice the set point; a good link stays under 15
+#define RESUME_MS 12
 
 static double clamp(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -102,6 +104,8 @@ static void disturbances(ratectl *r, const rate_in *in) {
         r->why = "pictures waiting";
     }
 }
+
+int ratectl_pause(int paused, double wait_ms) { return wait_ms > (paused ? RESUME_MS : PAUSE_MS); }
 
 int ratectl_tick(ratectl *r, const rate_in *in) {
     // A tick long after the last one (no video for a while) is no long integration.
