@@ -20,8 +20,10 @@ typedef struct {
 
 typedef struct {
     double k, k_i;              // the rate is link x share x k; k_i its integrator
+    double k_good, k_before;    // the k that worked before the link dropped; before the trouble now
+    int link_kbps;              // the link's figure in the last tick
     double set_ms;              // the delay it steers to
-    uint64_t last_ms, disturb_ms, backlog_ms, apply_ms;
+    uint64_t last_ms, drop_ms, trouble_ms, disturb_ms, backlog_ms, apply_ms;
     uint32_t retx_seen;
     uint64_t retx_ms[8];        // when the last alarms came
     unsigned retx_pos;
@@ -31,4 +33,4 @@ typedef struct {
 void ratectl_init(ratectl *r, double set_ms, uint32_t retx_events);
 int  ratectl_start(int link_kbps, int max_kbps);   // the rate of a new encoder
 int  ratectl_tick(ratectl *r, const rate_in *in);  // the rate to run at: cur_kbps for no change
-void ratectl_scale(ratectl *r, double by);         // the ground asks for less for now
+void ratectl_ask(ratectl *r, double by);           // the ground asks for less for now

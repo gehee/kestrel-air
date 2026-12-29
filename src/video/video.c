@@ -130,7 +130,7 @@ static void rate_update(void) {
     tick = now;
     link = carries;
     const int scale = atomic_exchange(&rate_scale, 10);
-    if (scale != 10) ratectl_scale(&rate, scale / 10.0);
+    if (scale != 10) ratectl_ask(&rate, scale / 10.0);
     const rate_in in = {
         .now_ms = now, .link_kbps = carries, .max_kbps = radio_max_kbps(), .cur_kbps = venc_kbps,
         .delay_ms = video_send_delay_ms(), .retx_events = radio_retx_events(),

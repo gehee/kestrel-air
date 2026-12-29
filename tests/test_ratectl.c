@@ -51,6 +51,26 @@ void test_ratectl(void) {
     CHECK(s.kbps < 10000 && s.kbps > 7000);   // about what gets through
     CHECK(s.delay < 30);
 
+    // A fade: the old pictures' wait takes the rate down, and it is back at
+    // the share of the link that worked within two seconds. (Creeping, it
+    // took over five.)
+    s = fresh(23681, 0);
+    run(&s, 10000, 23681, 18000, 0);
+    run(&s, 300, 23681, 3000, 0);             // the figure lags the link
+    run(&s, 300, 3866, 3000, 0);
+    CHECK(s.r.k_i < 0.6 && s.delay > 30);
+    run(&s, 2000, 3866, 3000, 0);
+    CHECK(s.kbps > 3866 * 0.545 * 0.85 && s.delay < 20);
+    run(&s, 3000, 23681, 18000, 0);
+    CHECK(s.kbps > 23681 * 0.545 * 0.9);
+
+    // A fade the figure does not show the whole of: what worked before does
+    // not work now, and it is not gone back to again and again.
+    s = fresh(23681, 0);
+    run(&s, 10000, 23681, 18000, 0);
+    run(&s, 10000, 3866, 1200, 0);
+    for (int i = 0; i < 100; i++) { run(&s, 100, 3866, 1200, 0); CHECK(s.kbps < 1500 && s.delay < 60); }
+
     // The goggle's cap, at once and kept; lifted, up again.
     s = fresh(33880, 0);
     run(&s, 5000, 33880, 26000, 0);
@@ -96,7 +116,7 @@ void test_ratectl(void) {
     s = fresh(33880, 0);
     run(&s, 10000, 33880, 26000, 0);
     was = s.kbps;
-    ratectl_scale(&s.r, 0.8);
+    ratectl_ask(&s.r, 0.8);
     run(&s, 200, 33880, 26000, 0);
     CHECK(s.kbps < was * 90 / 100);
 
