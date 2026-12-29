@@ -285,9 +285,11 @@ static void control(int fd, unsigned int id, int value)
 	if (set_control(fd, id, value)) fail("encoder control");
 }
 
-// Intra refresh (KA_IR above 0, the default): each picture codes a band of
-// CTU rows intra, so keyframes come only when the ground asks for one
-// (video_enable_idr) and no picture is much larger than the others. The WAVE5
+// Intra refresh (KA_IR above 0, the default): each picture codes a share of its
+// CTUs intra, so keyframes come only when the ground asks for one
+// (video_enable_idr) and no picture is much larger than the others. The share
+// is spread over the picture (V4L2_CID_WAVE5_INTRA_REFRESH_SCATTERED below).
+// What follows is the band of a kernel without that control. The WAVE5
 // moves its band one CTU row a picture whatever the band's width: a sweep is
 // the picture's CTU rows, 17 at 1080p (0.28 s), and KA_IR, KA_IR_MODE and
 // KA_IR_QP pick nothing here. Constrained intra prediction keeps refreshed
@@ -304,12 +306,21 @@ static void control(int fd, unsigned int id, int value)
 // 30 columns (0.5 s); a lost picture is cleaned up after one, as by rows. A
 // kernel without the patch: strips by rows, as before.
 #define V4L2_CID_WAVE5_INTRA_REFRESH_COLUMNS (V4L2_CID_CODEC_BASE | 0x1f00)
+// With fpvOS's Wave5 patch 0053 neither: the refreshed CTUs are spread over the
+// picture, finer than the rest, so no band is seen sweeping it. Every CTU once
+// in SCATTER_CYCLE pictures, whole pictures and strips alike.
+#define V4L2_CID_WAVE5_INTRA_REFRESH_SCATTERED (V4L2_CID_CODEC_BASE | 0x1f02)
+#define SCATTER_CYCLE 9
 // fpvOS Wave5 0041: the outer quarters' QP over the centre's (Focus Mode).
 #define V4L2_CID_WAVE5_SIDE_QP (V4L2_CID_CODEC_BASE | 0x1f01)
 int ar9311_side_qp;          // the encoder has it (known once one is made)
 static int side_qp_now = -1; // what the encoders have now, -1 not set
-static int ir_on, ir_kernel = 1, ir_columns = 1;
+static int ir_on, ir_kernel = 1, ir_scattered = 1, ir_columns = 1;
 static int ir_wanted(void) { return env_int("KA_IR", 2) > 0; }
+static const char *ir_name(void) {
+	return !ir_on ? "periodic keyframes" : ir_scattered ? "scattered intra refresh" :
+	       nstrips > 1 && ir_columns ? "intra refresh by CTU columns" : "intra refresh by CTU rows";
+}
 
 
 // A strip's share of the bitrate: its share of the rows coded (the overlaps
@@ -369,7 +380,16 @@ static void encoder_create(int k, const char *path, const struct v4l2_format *cf
 	// The band sweeps the encoder's own CTU rows (a strip's in fewer
 	// pictures), or a strip's CTU columns.
 	int ir_period = (int)(s->h + 63) / 64;
-	if (ir_on && nstrips > 1 && ir_columns) {
+	if (ir_on && ir_scattered) {
+		if (set_control(s->fd, V4L2_CID_WAVE5_INTRA_REFRESH_SCATTERED, 1) == 0) {
+			ir_period = SCATTER_CYCLE;
+		} else {
+			if (k) fail("scattered intra refresh on a strip");
+			perror("scattered intra refresh (a kernel without fpvOS's Wave5 patch 0053), a band instead");
+			ir_scattered = 0;
+		}
+	}
+	if (ir_on && !ir_scattered && nstrips > 1 && ir_columns) {
 		if (set_control(s->fd, V4L2_CID_WAVE5_INTRA_REFRESH_COLUMNS, 1) == 0) {
 			ir_period = (int)(enc_w + 63) / 64;
 		} else {
@@ -579,13 +599,13 @@ int venc_create(int kbps) {
     enabled=1; warmup=8; progress=mono_us();
     if (nstrips == 1)
         printf("video: AR9311 DMA-BUF encoder %dx%d@%d %dkbps, %d slices a picture, %s, capture stamps %u us late\n",
-               width,height,src_fps,kbps,slices>1?slices:1,ir_on?"intra refresh by CTU rows":"periodic keyframes",capture_lag_us);
+               width,height,src_fps,kbps,slices>1?slices:1,ir_name(),capture_lag_us);
     else {
         char rows[64]; int at=0;
         for (int k=0;k<nstrips;k++) at+=snprintf(rows+at,sizeof(rows)-(size_t)at,"%s%u",k?"/":"",strip[k].h);
         printf("video: AR9311 DMA-BUF encoders %dx%d@%d %dkbps in %d strips of %s rows (%u past each join), %s, capture stamps %u us late\n",
                width,height,src_fps,kbps,nstrips,rows,strip_ov,
-               !ir_on?"periodic keyframes":ir_columns?"intra refresh by CTU columns":"intra refresh by CTU rows",capture_lag_us);
+               ir_name(),capture_lag_us);
     }
     return 0;
 }
