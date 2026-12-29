@@ -86,6 +86,19 @@ void test_ratectl(void) {
     run(&s, 3500, 2875, 2300, 0);
     CHECK(s.kbps > 2875 * 0.545 * 0.85);
 
+    // The same with the link flickering up for a moment and down again first,
+    // however long after the last trouble: the drop must not bring back the low
+    // share from the edge.
+    for (int ms = 8000; ms < 9200; ms += 100) {
+        s = fresh(23681, 0);
+        run(&s, 5000, 23681, 18000, 0);
+        run(&s, ms, 495, 100, 0);
+        s.queue_kbit = 0;
+        run(&s, 300, 990, 800, 0);
+        run(&s, 300, 495, 400, 0);
+        CHECK(s.r.k_good > 0.9);
+    }
+
     // A new encoder's keyframe waits long: the rate is back soon after it.
     s = fresh(1885, 0);
     s.queue_kbit = 500;

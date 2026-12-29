@@ -130,6 +130,7 @@ int ratectl_tick(ratectl *r, const rate_in *in) {
     if (r->k_lost > 0 && in->link_kbps > r->bad_kbps) {
         if (r->k_lost > r->k_good) r->k_good = r->k_lost;
         r->k_lost = 0;
+        r->trouble_ms = 0;          // k_before is from the bad link
         r->drop_ms = in->now_ms;    // the wait still there is the old link's
     }
     const int dropped = r->drop_ms && in->now_ms - r->drop_ms < DROP_MS;
