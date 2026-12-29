@@ -401,11 +401,12 @@ static void param_set(int f, int kbps) {
     pthread_mutex_unlock(&venc_mtx);
 }
 
-// The bitrate: at most one change per 100 ms (or per MCS).
+// The bitrate: at most one rise per 100 ms (or per MCS); a cut at any time, as
+// the link can drop again within them.
 void set_venc_bitrate(int f, int kbps) {
     uint32_t now = raw_ms();
     int m = radio_mcs();
-    if (now - sb_last_t < 100 && m == sb_last_mcs) return;
+    if (now - sb_last_t < 100 && m == sb_last_mcs && kbps >= sb_last_kbps) return;
     sb_last_t = now;
     sb_last_mcs = m;
     if (f == 0) f = video_tgt_fps();
