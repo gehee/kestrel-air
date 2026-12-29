@@ -16,6 +16,9 @@
 // creeping. Delay or alarms with no drop to explain them lower k_good too,
 // but the radio's figure follows the link late: a drop up to a second after
 // they began explains them as well, and k_good is as before them again.
+// What a link at its last gasp could not carry says nothing of a better one:
+// once the figure is over the one k_good was lowered at, it is back too. A new
+// encoder's first, large keyframe is explained like a drop.
 //
 // A big picture alone costs nothing: it only counts by the delay it causes.
 #include "video/ratectl.h"
@@ -72,6 +75,7 @@ static void ratectl_scale(ratectl *r, double by) {
 void ratectl_ask(ratectl *r, double by) {
     ratectl_scale(r, by);
     r->k_good = r->k_i;
+    r->k_lost = 0;
     r->trouble_ms = 0;
 }
 
@@ -81,7 +85,10 @@ static void not_good(ratectl *r, uint64_t now) {
         r->trouble_ms = now;
         r->k_before = r->k_good;
     }
-    if (r->k_i < r->k_good) r->k_good = r->k_i;
+    if (r->k_i >= r->k_good) return;
+    if (r->k_lost <= 0) r->k_lost = r->k_good;
+    r->bad_kbps = r->link_kbps;
+    r->k_good = r->k_i;
 }
 
 static void disturbances(ratectl *r, const rate_in *in) {
@@ -110,6 +117,7 @@ int ratectl_pause(int paused, double wait_ms) { return wait_ms > (paused ? RESUM
 int ratectl_tick(ratectl *r, const rate_in *in) {
     // A tick long after the last one (no video for a while) is no long integration.
     const double dt = r->last_ms ? clamp((double)(in->now_ms - r->last_ms) / 1000.0, 0, 0.5) : 0;
+    if (!r->last_ms) r->drop_ms = in->now_ms;
     r->last_ms = in->now_ms;
     r->why = "";
     if (in->link_kbps <= 0) return in->cur_kbps;
@@ -119,6 +127,11 @@ int ratectl_tick(ratectl *r, const rate_in *in) {
         r->trouble_ms = 0;
     }
     r->link_kbps = in->link_kbps;
+    if (r->k_lost > 0 && in->link_kbps > r->bad_kbps) {
+        if (r->k_lost > r->k_good) r->k_good = r->k_lost;
+        r->k_lost = 0;
+        r->drop_ms = in->now_ms;    // the wait still there is the old link's
+    }
     const int dropped = r->drop_ms && in->now_ms - r->drop_ms < DROP_MS;
     disturbances(r, in);
     if (*r->why && !dropped) not_good(r, in->now_ms);

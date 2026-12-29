@@ -76,6 +76,24 @@ void test_ratectl(void) {
     run(&s, 10000, 3866, 1200, 0);
     for (int i = 0; i < 100; i++) { run(&s, 100, 3866, 1200, 0); CHECK(s.kbps < 1500 && s.delay < 60); }
 
+    // Seconds at the edge, where even the least is too much, then a better
+    // link: back at the share within two seconds, not creeping for twenty.
+    s = fresh(23681, 0);
+    run(&s, 5000, 23681, 18000, 0);
+    run(&s, 8000, 495, 100, 0);
+    CHECK(s.kbps == RATE_MIN_KBPS && s.r.k_good < 0.5);
+    s.queue_kbit = 0;                       // the link was lost: all flushed
+    run(&s, 3500, 2875, 2300, 0);
+    CHECK(s.kbps > 2875 * 0.545 * 0.85);
+
+    // A new encoder's keyframe waits long: the rate is back soon after it.
+    s = fresh(1885, 0);
+    s.queue_kbit = 500;
+    run(&s, 700, 1885, 1500, 0);
+    CHECK(s.kbps < 1885 * 0.545 * 0.6);
+    run(&s, 2000, 1885, 1500, 0);
+    CHECK(s.kbps > 1885 * 0.545 * 0.85);
+
     // The goggle's cap, at once and kept; lifted, up again.
     s = fresh(33880, 0);
     run(&s, 5000, 33880, 26000, 0);

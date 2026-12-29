@@ -21,6 +21,8 @@ typedef struct {
 typedef struct {
     double k, k_i;              // the rate is link x share x k; k_i its integrator
     double k_good, k_before;    // the k that worked before the link dropped; before the trouble now
+    double k_lost;              // the k_good given up at bad_kbps, 0 none
+    int bad_kbps;
     int link_kbps;              // the link's figure in the last tick
     double set_ms;              // the delay it steers to
     uint64_t last_ms, drop_ms, trouble_ms, disturb_ms, backlog_ms, apply_ms;
