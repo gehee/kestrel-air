@@ -14,13 +14,14 @@
 //    (radio/radio.c);
 //  - a front-end module (FEM) set to low power at start on both, and on the
 //    Lite+ only switched to high power above 23 dBm (radio/power.c): stock
-//    18.21.17's fpv_bb_set_local_power does that for project 7 alone.
+//    18.21.17's fpv_bb_set_local_power does that for project 7 alone;
+//  - microphone audio to the ground on cmd 0x2b (audio/audio.c) on the Lite+;
+//    the Lite has no microphone and ignores the command.
 // The GT Pro 4W (board type 4861, stock's project 5, its own firmware 17.5.16)
 // has a 4 W amplifier behind the radio chip, two antennas, its own power
 // levels (radio/power_levels.h), no power offsets, its supply on the SoC's
 // ADC and a PS5280 camera (camera/pipeline.c).
-// Not done: the Lite+ and the Nexus X5 also send audio, which kestrel-air
-// does not.
+// Not done: the Nexus X5 also sends audio, which kestrel-air does not.
 // The radio chip firmware and config (bb_demo_sky_cx472.img with
 // bb_config_sky_cx472*.json on the Lite+, bb_config_sky_cx4722.json on the
 // Nexus X5: both TX paths, STBC) are picked by air/start.sh.
