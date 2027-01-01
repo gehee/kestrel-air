@@ -226,9 +226,6 @@ static void *dbg_thread(void *arg) {
             printf("board: mcs %d, throughput %d, connected %d, relay %d\n", radio_mcs(), radio_throughput(),
                    radio_connected(), radio_relay_mode());
             break;
-        case 0x85:
-            if (n >= 3) video_set_bitrate(b[1] | b[2] << 8);
-            break;
         case 0x86:
             manu_trig = 1;
             break;

@@ -454,7 +454,7 @@ int venc_create(int kbps) {
     side_qp_now=-1;   // the new encoders' side QP is 0: roi_update sets it again
     capture_fd=open(camera_path,O_RDWR|O_NONBLOCK|O_CLOEXEC);
     if(capture_fd<0) fail("open camera");
-    kbps=kbps<128?128:kbps>40000?40000:kbps;   // the encoder's own range, as the Lite's; radio_tgt_bitrate keeps to the link and the goggle's cap
+    kbps=kbps<128?128:kbps>40000?40000:kbps;   // the encoder's own range, as the Lite's; ratectl.c keeps to the link and the goggle's cap
 	struct v4l2_format cf = { .type = CAPTURE };
 	// 720p60: the whole picture, scaled down by the capture driver (fpvOS
 	// ar-cvisp 0014); any other mode the frame itself, asked as 0x0, which
@@ -878,9 +878,9 @@ uint8_t video_features(void) {
                      (ir_wanted() && ir_kernel ? KA_FEAT_INTRA_REFRESH : 0) |
                      (fc_imu ? KA_FEAT_FC_IMU : 0) | KA_FEAT_PWRLVL);
 }
-void set_venc_bitrate(int f,int kbps,int reason) {
-    (void)f; (void)reason;
-    kbps=kbps<128?128:kbps>40000?40000:kbps;   // the encoder's own range, as the Lite's; radio_tgt_bitrate keeps to the link and the goggle's cap
+void set_venc_bitrate(int f,int kbps) {
+    (void)f;
+    kbps=kbps<128?128:kbps>40000?40000:kbps;   // the encoder's own range, as the Lite's; ratectl.c keeps to the link and the goggle's cap
     pthread_mutex_lock(&venc_mtx);
     if(venc_running && kbps!=venc_kbps) {
         int bad=0;
@@ -889,11 +889,6 @@ void set_venc_bitrate(int f,int kbps,int reason) {
         else venc_kbps=kbps;
     }
     pthread_mutex_unlock(&venc_mtx);
-}
-void video_set_bitrate(int kbps) { set_venc_bitrate(0,kbps,0); }
-void venc_down(int reason) { set_venc_bitrate(0,venc_kbps*8/10,reason); }
-void video_scale_bitrate(int num,int den) {
-    if(den>0 && (fc_bitmap&4)) set_venc_bitrate(0,venc_kbps*num/den,2);
 }
 void video_enable_idr(int on) {
     pthread_mutex_lock(&venc_mtx);

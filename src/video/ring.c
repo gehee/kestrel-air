@@ -35,6 +35,13 @@ static volatile int sender_busy, flushing;
 
 int ring_count(void) { return (qt - qh + QMAX) % QMAX; }
 
+uint64_t ring_oldest(void) {
+    pthread_mutex_lock(&rmtx);
+    const uint64_t t = ring_count() ? q[qh].t_got : 0;
+    pthread_mutex_unlock(&rmtx);
+    return t;
+}
+
 // Room for a packet of up to n bytes, contiguous; NULL if there is none.
 uint8_t *ring_reserve(uint32_t n) {
     pthread_mutex_lock(&rmtx);

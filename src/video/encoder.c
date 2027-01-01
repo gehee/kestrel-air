@@ -401,19 +401,17 @@ static void param_set(int f, int kbps) {
     pthread_mutex_unlock(&venc_mtx);
 }
 
-// The bitrate: at most one change per 100 ms (or per MCS).
-void set_venc_bitrate(int f, int kbps, int reason) {
+// The bitrate: at most one rise per 100 ms (or per MCS); a cut at any time, as
+// the link can drop again within them.
+void set_venc_bitrate(int f, int kbps) {
     uint32_t now = raw_ms();
     int m = radio_mcs();
-    (void)reason;
-    if (now - sb_last_t < 100 && m == sb_last_mcs) return;
+    if (now - sb_last_t < 100 && m == sb_last_mcs && kbps >= sb_last_kbps) return;
     sb_last_t = now;
     sb_last_mcs = m;
     if (f == 0) f = video_tgt_fps();
     if (cfg_get("video_strategy", 0) == 2) {
-        int t = radio_tgt_bitrate();
-        if (t <= 1024) {
-            kbps = t;
+        if (kbps <= 1024) {
             if (m < 0) f = 15;
             else if (m == 0) f = f / 2 + 3;
         }
@@ -421,22 +419,12 @@ void set_venc_bitrate(int f, int kbps, int reason) {
     if (kbps == sb_last_kbps && f == sb_last_fps) return;
     sb_last_kbps = kbps;
     sb_last_fps = f;
-    int k = kbps < 128 ? 128 : kbps > 40000 ? 40000 : kbps;   // the encoder's own range; radio_tgt_bitrate keeps to the link and the goggle's cap
-    if (video_verbose) printf("video: encoder chn %d, %d fps, %d kbps (reason %d)\n", CHN, f, k, reason);
+    int k = kbps < 128 ? 128 : kbps > 40000 ? 40000 : kbps;   // the encoder's own range; ratectl.c keeps to the link and the goggle's cap
+    if (video_verbose) printf("video: encoder chn %d, %d fps, %d kbps\n", CHN, f, k);
     param_set(f, k);
     roi_update(1);
 }
 
-void venc_down(int reason) { set_venc_bitrate(0, (int)((unsigned)venc_kbps * 8 / 10), reason); }
-
-// MCS drop: no limiter. Ours: and set_venc_bitrate forgets what it last
-// applied - this bypasses it, so a ramp step equal to its old value was taken
-// as a repeat and skipped every time: the encoder sat at 70% of the target
-// (14000 of 20000 kbps after Max Bitrate 25 -> 20 then Max MCS 11 -> 8).
-void video_set_bitrate(int kbps) { param_set(video_tgt_fps(), kbps); sb_last_kbps = sb_last_fps = -1; }
-void video_scale_bitrate(int num, int den) {
-    if (fc_bitmap & 4) set_venc_bitrate(0, venc_kbps * num / den, 2);
-}
 void video_enable_idr(int en) {
     ss_mpi_venc_enable_idr(CHN, en ? TD_TRUE : TD_FALSE);
     // Experiment: with intra refresh there are no regular IDRs, so a goggle

@@ -41,8 +41,8 @@ air reports <-- tick thread (version, settings, telemetry, channels) <-- radio, 
 | ISP | `camera/pipeline.c` | `ss_mpi_isp_run`: the ISP's own loop |
 | image | `camera/image.c` | Every 100 ms: the tuning bin for the gain level, with hysteresis |
 | camlock | `camera/camlock.c` | Started by the first `KA_CMD_CAM_LOCK`. Every 20 ms: the captures' place on the ground's grid into the sensor's frame rate, at most ten writes a second |
-| read | `video/video.c` | Take each slice from the encoder, build its packet, put it in the ring; the encoder's life (create, recreate, stop) |
-| send | `video/video.c` | Write the ring to radio port 3, one packet at a time, pacing on the radio's backlog |
+| read | `video/video.c` | Take each slice from the encoder, build its packet, put it in the ring; the encoder's life (create, recreate, stop) and its bitrate (`video/ratectl.c`) |
+| send | `video/video.c` | Write the ring to radio port 3, one packet at a time, timing how long each picture waits for the radio |
 | drop | `video/video.c` | Pause the encoder's input while its output or the send path is backed up |
 | socket readers | `radio/client.c` | One per radio socket: incoming data to its callback |
 | bus watchdog | `radio/client.c` | A wedged radio bus: exit with status 2, which the wrapper answers with a reboot |

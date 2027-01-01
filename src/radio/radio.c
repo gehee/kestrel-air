@@ -42,7 +42,6 @@ uint32_t r_freq[128];
 
 volatile int r_connected, r_mcs;
 static volatile int throughput, reconnect_count;
-static int prev_mcs = 20;
 static int fps_coef = 10;
 
 // Frequencies and channel plan.
@@ -53,12 +52,12 @@ int r_gnd_n;
 const uint32_t r_common_list[] = { 5839000 };
 
 // Retransmission pressure (event 13 and its 20 ms timer).
-static volatile int retx_busy, retx_flag, busy_latched;
-static uint64_t retx_flag_ts, t_ratio;
+static int retx_busy, retx_conti;     // the event thread's
+static atomic_uint retx_events;
 
 // Relay mode: the unit linked through a relay box, which reports its own
 // downstream throughput, video backlog and radio ring (SG message 0x2d).
-static volatile int relay_thr, relay_vbuf, relay_bb_left, relay_mcs;
+static volatile int relay_thr, relay_vbuf, relay_mcs;
 static volatile uint64_t relay_t;
 
 // Pairing in progress: the battery ADC is not read meanwhile.
@@ -68,7 +67,7 @@ volatile int r_pairing;
 static uint64_t disconnect_at;
 // Ours: the video link's bandwidth gear (bb_bandwidth_e, kept from the radio's
 // own bandwidth events) and a change of ours waiting to prove itself; the
-// goggle's cap on the video bitrate, kbps, 0 = none (see radio_tgt_bitrate).
+// goggle's cap on the video bitrate, kbps, 0 = none (see video/ratectl.c).
 volatile int r_bw_cur = 2, r_bw_prev = -1;
 volatile uint64_t r_bw_at;
 volatile int r_max_kbps;
@@ -227,7 +226,6 @@ static void handle_event(int type, const uint8_t *d, uint32_t len) {
             if (get_mcs(&m, &thr) == 0) {
                 r_mcs = m;
                 throughput = thr;
-                prev_mcs = m;
             }
             disconnect_at = 0;
             if (r_air_freq) radio_set_freq(r_is_hop, r_air_freq);
@@ -246,18 +244,12 @@ static void handle_event(int type, const uint8_t *d, uint32_t len) {
             r_mcs = m;
             throughput = thr;
             printf("radio: mcs=%d, throughput=%d kbps\n", m, thr);
-            if (m < prev_mcs && r_hooks.set_bitrate) {   // down at once
-                int kbps = (int)(radio_tgt_bitrate() * 0.7);
-                r_hooks.set_bitrate(kbps < 128 ? 128 : kbps);
-            }
-            prev_mcs = m;
         }
         break;
     case 12:  // bandwidth changed
         if (get_mcs(&m, &thr) == 0) {
             r_mcs = m;
             throughput = thr;
-            prev_mcs = m;
         }
         if (len >= 3 && d[0] == 0 && d[1] == 0 && d[2] <= 5) r_bw_cur = d[2];
         frameclock_reframe();                 // across 40 MHz, another frame
@@ -272,13 +264,12 @@ static void handle_event(int type, const uint8_t *d, uint32_t len) {
         if (len >= 4 && !r_hop_en && r_in_list(r_air_freq, r_common_list, 1) && d[1] == 1)
             r_set_work_chan_list();
         break;
-    case 13:  // retransmissions: [5] busy level, [6] 1 start / 0 end
+    case 13:  // resends: [5] many of the last frames, [6] several in a row. Every change
+              // of either comes, off too: only one going on counts.
         if (len >= 7) {
-            if (d[6] == 1) {
-                retx_flag = 1;
-                retx_flag_ts = mono_ms();
-            }
+            if ((d[5] && !retx_busy) || (d[6] && !retx_conti)) atomic_fetch_add(&retx_events, 1);
             retx_busy = d[5];
+            retx_conti = d[6];
         }
         break;
     default:  // 9: ignored by stock
@@ -321,25 +312,12 @@ static void *timer_thread(void *arg) {
             relay_thr = 0;
             printf("radio: link down\n");
         }
-        if (t - t_ratio >= 80) {
-            busy_latched = retx_busy;
-            t_ratio = t;
-        }
-        if (retx_flag == 1 && t - retx_flag_ts >= 40) retx_flag = 0;
-        if (busy_latched == 1 && t - t_ratio >= 40) busy_latched = 0;
         r_bw_tick(t);
     }
     return NULL;
 }
 
-int radio_retx_too_many(void) {
-    if (busy_latched) return 1;
-    if (retx_flag) {
-        retx_flag = 0;
-        return 1;
-    }
-    return 0;
-}
+unsigned radio_retx_events(void) { return atomic_load(&retx_events); }
 
 // ---- what the video path asks ---------------------------------------------
 
@@ -349,66 +327,30 @@ int radio_throughput(void) { return throughput; }
 int radio_reconnect_count(void) { return reconnect_count; }
 void radio_set_fps_coef(int coef) { fps_coef = coef; }
 
-// The target bitrate: a share of the radio's throughput by MCS.
 int radio_relay_mode(void) { return mono_ms() - relay_t <= 5000 && relay_thr != 0; }
 int radio_relay_vbuf(void) { return relay_vbuf; }
-int radio_relay_bb_left(void) { return relay_bb_left; }
 
 // SG 0x2d sub 10 from a relay: its throughput (20 bits), queued video and
 // radio ring (24 bits each), MCS.
 void radio_relay_update(const uint8_t *b, int n) {
     relay_t = mono_ms();
     if (!r_connected || n < 10) {
-        relay_thr = relay_vbuf = relay_bb_left = relay_mcs = 0;
+        relay_thr = relay_vbuf = relay_mcs = 0;
         return;
     }
     relay_thr = b[0] | b[1] << 8 | (b[2] & 0x0f) << 16;
     relay_vbuf = b[3] | b[4] << 8 | b[5] << 16;
-    relay_bb_left = b[6] | b[7] << 8 | b[8] << 16;
     relay_mcs = b[9];
 }
 
-// The target bitrate: a share of the radio's throughput by MCS
-// (through a relay: of the weaker hop).
-int radio_tgt_bitrate(void) {
-    static const struct { int thr, pct; } tab[] = {
-        { -2, 35 }, { -1, 50 }, { 0, 70 }, { 3, 70 }, { 5, 70 }, { 6, 70 }, { 8, 70 }, { 10, 70 },
-    };
-    int strategy = cfg_get("video_strategy", 0), kbps = 0, thr = throughput, m = r_mcs;
-    int relay = radio_relay_mode() ? relay_thr : 0;
-    if (!thr) puts("radio: no throughput figure");
-    for (int i = (int)(sizeof(tab) / sizeof(tab[0])) - 1; i >= 0; i--) {
-        int pct = tab[i].pct;
-        if (strategy == 1) pct = tab[i].thr >= 0 ? 60 : tab[i].thr == -1 ? 40 : 30;
-        if (strategy == 2 && tab[i].thr == -1) pct = 70;
-        if (tab[i].thr <= m && thr) {
-            kbps = thr * pct / 100;
-            relay = relay * pct / 100;
-            break;
-        }
-    }
-    if (!kbps) kbps = 128;
-    kbps = relay > 0 && relay < kbps ? relay * fps_coef / 10 : kbps * fps_coef / 10;
-    if (strategy == 0) kbps = kbps * 82 / 100;
-#ifdef KA_VIDEO_SHARE
-    // Test builds: the video at KA_VIDEO_SHARE % of the link at every MCS,
-    // instead of the table (how far the encoder, radio and goggle go).
-    if (thr) kbps = (relay > 0 && relay < thr ? relay : thr) * KA_VIDEO_SHARE / 100 * fps_coef / 10;
-#endif
-    if (r_max_kbps > 0 && kbps > r_max_kbps) kbps = r_max_kbps;   // ours: the goggle's cap
-    // Ours: 40 Mbps at most (a 40 MHz link at MCS 10 carries 44.9 Mbps, at
-    // MCS 11 50.75); under it only the share of the link and the goggle's cap.
-    // It was 20 without a goggle cap above that, from the 20 MHz days.
-    return kbps > 40000 ? 40000 : kbps;
+// What the link carries now, kbps (through a relay: its weaker hop); the
+// encoder's rate is a share of it (video/ratectl.c).
+int radio_link_kbps(void) {
+    const int relay = radio_relay_mode() ? relay_thr : 0;
+    return (relay > 0 && relay < throughput ? relay : throughput) * fps_coef / 10;
 }
 
-int radio_ringbuf_left(void) {
-    uint8_t in[4] = { 0, 3, 0, 0 }, r[648];
-    if (r_get(0x0011, in, 4, r, sizeof(r)) != 0) return -1;
-    uint32_t v;
-    memcpy(&v, r + 0x100, 4);
-    return (int)v;
-}
+int radio_max_kbps(void) { return r_max_kbps; }
 
 int radio_wireless_time(uint32_t *ms) {
     uint8_t r[4];
@@ -561,7 +503,6 @@ int radio_start(const radio_hooks *hk) {
             r_connected = 1;
             r_mcs = m;
             throughput = thr;
-            prev_mcs = m;
         }
     }
 

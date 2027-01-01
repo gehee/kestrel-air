@@ -151,6 +151,7 @@ timing, from bytes the stock app always sends as zero:
 | `KA_GOP` | GOP length. With intra refresh it must be one sweep: the CV610 refreshes once per GOP and then stops until the next GOP start (a P picture there, not a keyframe) | one sweep with intra refresh (17 at 1080p with 2 rows), `25` without |
 | `KA_LD_LINES` | VPSS hands the encoder lines in steps of this many | `64`, `128` with intra refresh (32 is 0.3 ms faster but sometimes halves the frame rate) |
 | `KA_LATINFO` | `0` leaves header bytes 2, 10, 11, 26..29, 33, 35..41 as the stock app sends them | `1` |
+| `KA_RATE_DELAY_MS` | the wait for the radio the bitrate is steered to, ms: lower keeps the delay down, higher the bitrate up | `15` |
 | `KA_SLICE_COUNT` | slices a picture; the CTU rows each follow from the height | `2` above 60 fps, `4` at 60 and below |
 | `KA_FRAMECLOCK` | `state`: on an Open8030 radio too, the radio's frame from reads of its TDD state (300 requests a second) instead of from its frame info (16) | frame info on Open8030 |
 | `KA_STRATEGY` | the video strategy, whatever the ground's settings say (0 low delay, 2 wing) | the ground's |
