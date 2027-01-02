@@ -154,3 +154,14 @@ test-camera:
 		src/app/config.c src/app/settings.c src/common/json.c src/common/file.c \
 		src/backends/ar9311/wb.c -pthread -o .local/tests/camera
 	./.local/tests/camera
+
+# Writes the radio refuses, against ar_libre's header and its library.
+.PHONY: test-burst
+test-burst:
+	@mkdir -p .build/tests
+	$(HOSTCC) -O1 -g -Wall -Wextra -Werror -pthread -Isrc -I$(ARLIBRE)/lib tests/radio/burst.c \
+		src/radio/burst.c -o .build/tests/burst
+	./.build/tests/burst
+	$(HOSTCC) -O1 -g -Wall -Wextra -Werror -pthread -DREAL_LIB -Isrc -I$(ARLIBRE)/lib tests/radio/burst.c \
+		src/radio/burst.c $(ARLIBRE)/lib/arlink.c -o .build/tests/burst-real
+	./.build/tests/burst-real

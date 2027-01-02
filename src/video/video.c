@@ -558,6 +558,7 @@ static void *send_thread(void *arg) {
             out = joined;
         }
         uint64_t t_start = mono_us();
+        if (!radio_connected()) bbc_burst_forget();
         int sent = burst ? (radio_connected() ? bbc_write_burst(&radio_video, out, bytes, tune[T_AHEAD] != 0, 1500) : -1)
                  : video_window > 1 ? stream_send_async(out, bytes) : stream_send(out, bytes);
         const uint64_t t_end = mono_us();

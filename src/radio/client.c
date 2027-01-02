@@ -6,6 +6,7 @@
 // event itself; the calls here map onto it one for one. Pipelined writes
 // (bbc_write_async, --bb-window above 1) are written synchronously for now.
 #include "radio/client.h"
+#include "radio/burst.h"
 
 void bbc_bus_watchdog_start(void);   // below
 #include <dlfcn.h>
@@ -120,28 +121,28 @@ int bbc_write(bbc_sock *s, const void *data, uint32_t len, int timeout_ms) {
     return w > 0 ? w : -1;
 }
 
+static bbc_burst video_burst;
+
+void bbc_burst_forget(void) { bbc_burst_drop(&video_burst); }
+
 int bbc_write_burst(bbc_sock *s, const void *data, uint32_t len, int ahead, int timeout_ms) {
     // In ar_libre since 2026-12: an older library waits for the acknowledgements.
-    static int (*write_ahead)(int, const void *, uint32_t, int, uint32_t *);
+    static bbc_ahead_fn write_ahead;
     static int looked;
     if (!looked) {
-        write_ahead = (int (*)(int, const void *, uint32_t, int, uint32_t *))dlsym(RTLD_DEFAULT, "arlink_socket_write_ahead");
+        write_ahead = (bbc_ahead_fn)dlsym(RTLD_DEFAULT, "arlink_socket_write_ahead");
         looked = 1;
     }
     if (!s->alive) return -1;
-    uint32_t short_before = 0;
     const uint64_t t0 = mono_us();
-    const int w = ahead && write_ahead ? write_ahead(s->fd, data, len, timeout_ms, &short_before)
-                                       : arlink_socket_write_all(s->fd, data, len, timeout_ms);
+    const uint32_t w = bbc_burst_write(&video_burst, s->fd, data, len, ahead ? write_ahead : NULL, timeout_ms);
+    const uint32_t lost = video_burst.lost;
+    video_burst.resumed = video_burst.lost = 0;
     pthread_mutex_lock(&s->mtx);
-    if (short_before) s->lost++;
-    if (w == (int)len) {
-        if (s->nlat < 1024) s->lat_us[s->nlat++] = (int)(mono_us() - t0);
-    } else {
-        s->lost++;
-    }
+    if (lost) s->lost++;
+    if (w == len && s->nlat < 1024) s->lat_us[s->nlat++] = (int)(mono_us() - t0);
     pthread_mutex_unlock(&s->mtx);
-    return w > 0 ? w : -1;
+    return w ? (int)w : -1;
 }
 
 int bbc_ioctl_connect(bbc_ioctl_conn *c) {
